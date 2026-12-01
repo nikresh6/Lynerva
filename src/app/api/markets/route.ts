@@ -1,4 +1,6 @@
-import { getMarketOpportunities } from "@/lib/markets/service";
+import { after } from "next/server";
+import { getMarketOpportunities, getFreshMarketOpportunities } from "@/lib/markets/service";
+import { currentNflSeason, refreshNflHistoryIfDue } from "@/lib/nfl/nflverse";
 import { isPricedOpportunity } from "@/lib/markets/eligibility";
 import {
   expectedRoi,
@@ -10,6 +12,8 @@ import type { MarketOpportunity, MarketSide } from "@/lib/markets/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 300;
+let lastMaintenanceQueuedAt = 0;
 
 function marketKey(market: MarketOpportunity) {
   return `${market.platform}:${market.platformMarketId}:${market.platformOutcomeId ?? "yes"}`;
@@ -107,7 +111,18 @@ export async function GET(request: Request) {
   const live = new URL(request.url).searchParams.get("live") === "1";
   // Pregame pages can rely on the five-minute background model refresh. Live
   // pages keep a much tighter refresh budget for score and pace context.
-  const payload = await getMarketOpportunities(live ? 30_000 : 5 * 60_000);
+  const payload = await getMarketOpportunities(live ? 5 * 60_000 : 10 * 60_000);
+  if ((payload.stale || !payload.opportunities.length) && Date.now() - lastMaintenanceQueuedAt > 60_000) {
+    lastMaintenanceQueuedAt = Date.now();
+    // Next after() keeps the invocation alive after sending the quick response.
+    // Persistent leases prevent concurrent clients from running duplicate work.
+    after(async () => {
+      try { await refreshNflHistoryIfDue(currentNflSeason()); }
+      catch (error) { console.error("[nflverse-maintenance] failed", error); }
+      try { await getFreshMarketOpportunities(); }
+      catch (error) { console.error("[market-maintenance] failed", error); }
+    });
+  }
   const etag = `W/"markets-${payload.fetchedAt}"`;
 
   if (request.headers.get("if-none-match") === etag) {

@@ -1,11 +1,10 @@
 import "server-only";
 
 import { getDb } from "@/db";
+import { sql } from "drizzle-orm";
+import { acquireJobLease } from "@/lib/background/job-lease";
 import { nflGames, nflPlayers, playerGameStats } from "@/db/schema";
-import {
-  ensureSourceLearningSchema,
-  runSourceLearningLoop,
-} from "@/lib/model/source-learning";
+
 
 type CsvRow = Record<string, string>;
 
@@ -76,7 +75,9 @@ export async function ingestNflverseSeason(season: number) {
     ),
   ]);
   const db = getDb();
-  await ensureSourceLearningSchema();
+  const gameRows: (typeof nflGames.$inferInsert)[] = [];
+  const playerRows = new Map<string, typeof nflPlayers.$inferInsert>();
+  const statRows = new Map<string, typeof playerGameStats.$inferInsert>();
   const seasonGames = games.filter((row) => Number(row.season) === season);
   const validGameIds = new Set<string>();
   const eligibleHistoryGameIds = new Set<string>();
@@ -104,9 +105,7 @@ export async function ingestNflverseSeason(season: number) {
       `${row.week}:${row.away_team}:${row.home_team}`,
       row.game_id,
     );
-    await db
-      .insert(nflGames)
-      .values({
+    gameRows.push({
         id: row.game_id,
         season,
         week: numberOrNull(row.week),
@@ -120,22 +119,11 @@ export async function ingestNflverseSeason(season: number) {
         stadium: row.stadium || null,
         roof: row.roof || null,
         surface: row.surface || null,
-      })
-      .onConflictDoUpdate({
-        target: nflGames.id,
-        set: {
-          homeScore: numberOrNull(row.home_score),
-          awayScore: numberOrNull(row.away_score),
-          status: row.result ? "final" : "scheduled",
-          kickoffAt: startsAt,
-        },
       });
     gamesStored += 1;
   }
 
-  for (let index = 0; index < stats.length; index += 25) {
-    const chunk = stats.slice(index, index + 25);
-    await Promise.all(chunk.map(async (row) => {
+  for (const row of stats) {
       const playerId = row.player_id;
       const team = row.recent_team || row.team;
       const gameId =
@@ -143,25 +131,17 @@ export async function ingestNflverseSeason(season: number) {
         gameByTeamWeek.get(`${row.week}:${team}:${row.opponent_team}`) ||
         "";
       const name = row.player_display_name || row.player_name;
-      if (!playerId || !gameId || !name || !team || !validGameIds.has(gameId)) return;
-      await db
-        .insert(nflPlayers)
-        .values({
+      if (!playerId || !gameId || !name || !team || !validGameIds.has(gameId) || !eligibleHistoryGameIds.has(gameId)) continue;
+      playerRows.set(playerId, {
           id: playerId,
           gsisId: playerId,
           fullName: name,
           position: row.position || null,
           team,
           active: true,
-        })
-        .onConflictDoUpdate({
-          target: nflPlayers.id,
-          set: { fullName: name, position: row.position || null, team },
         });
       playersStored += 1;
-      await db
-        .insert(playerGameStats)
-        .values({
+      statRows.set(`${playerId}:${gameId}`, {
           playerId,
           gameId,
           team,
@@ -178,23 +158,6 @@ export async function ingestNflverseSeason(season: number) {
           receptions: numberOrNull(row.receptions),
           receivingTouchdowns: numberOrNull(row.receiving_tds),
           fantasyPoints: numberOrNull(row.fantasy_points),
-        })
-        .onConflictDoUpdate({
-          target: [playerGameStats.playerId, playerGameStats.gameId],
-          set: {
-            passingYards: numberOrNull(row.passing_yards),
-            passingAttempts: numberOrNull(row.attempts),
-            passingTouchdowns: numberOrNull(row.passing_tds),
-            passingInterceptions: numberOrNull(row.interceptions),
-            rushingYards: numberOrNull(row.rushing_yards),
-            rushingAttempts: numberOrNull(row.carries),
-            rushingTouchdowns: numberOrNull(row.rushing_tds),
-            receivingYards: numberOrNull(row.receiving_yards),
-            targets: numberOrNull(row.targets),
-            receptions: numberOrNull(row.receptions),
-            receivingTouchdowns: numberOrNull(row.receiving_tds),
-            fantasyPoints: numberOrNull(row.fantasy_points),
-          },
         });
       statsStored += 1;
       if (eligibleHistoryGameIds.has(gameId)) {
@@ -206,7 +169,45 @@ export async function ingestNflverseSeason(season: number) {
         stored.gameIds.add(gameId);
         storedHistoryGamesByPlayer.set(playerId, stored);
       }
-    }));
+  }
+
+  // A season has thousands of player rows. Bulk upserts avoid thousands of
+  // sequential network round trips and leave already-settled data intact.
+  for (let i = 0; i < gameRows.length; i += 100) {
+    await db.insert(nflGames).values(gameRows.slice(i, i + 100)).onConflictDoUpdate({
+      target: nflGames.id,
+      set: { homeScore: sql.raw("excluded.home_score"),
+        awayScore: sql.raw("excluded.away_score"),
+        status: sql.raw("excluded.status"),
+        kickoffAt: sql.raw("excluded.kickoff_at") },
+    });
+  }
+  const players = [...playerRows.values()];
+  for (let i = 0; i < players.length; i += 100) {
+    await db.insert(nflPlayers).values(players.slice(i, i + 100)).onConflictDoUpdate({
+      target: nflPlayers.id,
+      set: { fullName: sql.raw("excluded.full_name"),
+        position: sql.raw("excluded.position"),
+        team: sql.raw("excluded.team") },
+    });
+  }
+  const gameStats = [...statRows.values()];
+  for (let i = 0; i < gameStats.length; i += 100) {
+    await db.insert(playerGameStats).values(gameStats.slice(i, i + 100)).onConflictDoUpdate({
+      target: [playerGameStats.playerId, playerGameStats.gameId],
+      set: { passingYards: sql.raw("excluded.passing_yards"),
+        passingAttempts: sql.raw("excluded.passing_attempts"),
+        passingTouchdowns: sql.raw("excluded.passing_touchdowns"),
+        passingInterceptions: sql.raw("excluded.passing_interceptions"),
+        rushingYards: sql.raw("excluded.rushing_yards"),
+        rushingAttempts: sql.raw("excluded.rushing_attempts"),
+        rushingTouchdowns: sql.raw("excluded.rushing_touchdowns"),
+        receivingYards: sql.raw("excluded.receiving_yards"),
+        targets: sql.raw("excluded.targets"),
+        receptions: sql.raw("excluded.receptions"),
+        receivingTouchdowns: sql.raw("excluded.receiving_touchdowns"),
+        fantasyPoints: sql.raw("excluded.fantasy_points") },
+    });
   }
 
   const storedPlayerGameCounts = [...storedHistoryGamesByPlayer.values()]
@@ -234,7 +235,7 @@ export async function ingestNflverseSeason(season: number) {
       .slice(-12),
   };
 
-  const learning = await runSourceLearningLoop(season);
+  const learning = { skipped: true, reason: "History import is isolated from source learning" };
   return {
     season,
     gamesStored,
@@ -243,4 +244,20 @@ export async function ingestNflverseSeason(season: number) {
     playerHistoryCoverage,
     learning,
   };
+}
+
+export async function refreshNflHistoryIfDue(season: number) {
+  const lease = await acquireJobLease(`nflverse:${season}`, 12 * 60 * 60);
+  if (!lease) return { skipped: true };
+  try {
+    return await ingestNflverseSeason(season);
+  } catch (error) {
+    await lease.retryAfter(600).catch(() => undefined);
+    throw error;
+  }
+}
+
+export function currentNflSeason() {
+  const now = new Date();
+  return now.getUTCMonth() < 6 ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
 }

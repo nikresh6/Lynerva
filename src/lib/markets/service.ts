@@ -1,8 +1,8 @@
 import "server-only";
 
-import { readFile, rename, writeFile } from "node:fs/promises";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
+import { acquireJobLease } from "@/lib/background/job-lease";
 
 import { fetchKalshiNflMarkets } from "@/lib/kalshi";
 import { estimateMarket } from "@/lib/model";
@@ -55,114 +55,44 @@ interface NormalizedItem {
 let warmSnapshot: { payload: MarketsPayload; storedAt: number } | null = null;
 let refreshPromise: Promise<MarketsPayload> | null = null;
 
-// The Railway background scheduler and Next.js API route do not necessarily
-// share one module cache. Share the latest complete, *non-empty* model snapshot
-// through the existing persistent Railway volume so cold API workers can
-// render actual picks immediately after a restart.
-const NEON_MARKET_CACHE = Boolean(process.env.DATABASE_URL || process.env.NEON_DATABASE_URL);
-const SHARED_MARKET_SNAPSHOT_PATH =
-  process.env.HUDDLEMARK_DATABASE_URL?.startsWith("file:/data/")
-    ? "/data/huddlemark-market-feed.json"
-    : null;
-const SHARED_SNAPSHOT_MAX_AGE_MS = 35 * 60_000; // background refresh: 30 minutes
-const SHARED_SNAPSHOT_READ_INTERVAL_MS = 5_000;
+// Cold Vercel workers read the same recent, non-empty PostgreSQL snapshot.
+const SHARED_SNAPSHOT_MAX_AGE_MS = 35 * 60_000;
+const SHARED_SNAPSHOT_READ_INTERVAL_MS = 30_000;
 let lastSharedSnapshotReadAt = 0;
 let sharedSnapshotRead: Promise<void> | null = null;
-let sharedSnapshotWrite: Promise<void> | null = null;
 
 async function restoreSharedMarketSnapshot(): Promise<void> {
-  if (!NEON_MARKET_CACHE && !SHARED_MARKET_SNAPSHOT_PATH) return;
   if (sharedSnapshotRead) return sharedSnapshotRead;
   if (Date.now() - lastSharedSnapshotReadAt < SHARED_SNAPSHOT_READ_INTERVAL_MS) return;
   lastSharedSnapshotReadAt = Date.now();
   sharedSnapshotRead = (async () => {
     try {
-      const parsed: { storedAt?: number; payload?: MarketsPayload } =
-        NEON_MARKET_CACHE
-          ? await (async () => {
-              const rows = await getDb().execute(
-                sql`SELECT payload, stored_at FROM market_feed_cache WHERE id = 'global'`,
-              );
-              const record = rows[0] as Record<string, unknown> | undefined;
-              const timestamp = record?.stored_at;
-              const storedAt =
-                timestamp instanceof Date
-                  ? timestamp.getTime()
-                  : timestamp
-                    ? Date.parse(String(timestamp))
-                    : 0;
-              return {
-                storedAt,
-                payload: record?.payload as MarketsPayload | undefined,
-              };
-            })()
-          : JSON.parse(
-              await readFile(SHARED_MARKET_SNAPSHOT_PATH!, "utf8"),
-            ) as { storedAt?: number; payload?: MarketsPayload };
-      const storedAt = parsed.storedAt ?? 0;
-      if (
-        !parsed.payload ||
-        !Array.isArray(parsed.payload.opportunities) ||
-        parsed.payload.opportunities.length === 0 ||
-        Date.now() - storedAt > SHARED_SNAPSHOT_MAX_AGE_MS ||
-        storedAt > Date.now() + 60_000
-      ) return;
-      if (warmSnapshot && warmSnapshot.storedAt >= storedAt) return;
-      warmSnapshot = { payload: parsed.payload, storedAt };
-      console.info("[markets-cache] restored", JSON.stringify({
-        markets: parsed.payload.opportunities.length,
-        ageSeconds: Math.round((Date.now() - storedAt) / 1_000),
-      }));
+      const rows = await getDb().execute(
+        sql`SELECT payload, stored_at FROM market_feed_cache WHERE id = 'global'
+          AND stored_at >= now() - interval '35 minutes'`,
+      );
+      const record = rows[0] as Record<string, unknown> | undefined;
+      const timestamp = record?.stored_at;
+      const storedAt = timestamp instanceof Date ? timestamp.getTime() : Date.parse(String(timestamp ?? ""));
+      const payload = record?.payload as MarketsPayload | undefined;
+      if (!payload || !Array.isArray(payload.opportunities) || !payload.opportunities.length ||
+          !Number.isFinite(storedAt) || storedAt > Date.now() + 60_000 ||
+          Date.now() - storedAt > SHARED_SNAPSHOT_MAX_AGE_MS) return;
+      if (!warmSnapshot || storedAt > warmSnapshot.storedAt) warmSnapshot = { payload, storedAt };
     } catch (error) {
-      // No persisted feed on first boot is normal; background will produce one.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        console.warn("[markets-cache] read failed", error);
-      }
+      console.warn("[markets-cache] read failed", error);
     }
-  })().finally(() => {
-    sharedSnapshotRead = null;
-  });
+  })().finally(() => { sharedSnapshotRead = null; });
   return sharedSnapshotRead;
 }
 
 async function persistSharedMarketSnapshot(payload: MarketsPayload): Promise<void> {
-  if (NEON_MARKET_CACHE) {
-    if (!payload.opportunities.length) return;
-    try {
-      await getDb().execute(
-        sql`INSERT INTO market_feed_cache (id, payload, stored_at)
-            VALUES ('global', ${JSON.stringify(payload)}::jsonb, now())
-            ON CONFLICT (id) DO UPDATE
-              SET payload = excluded.payload, stored_at = excluded.stored_at`,
-      );
-    } catch (error) {
-      console.error("[markets-cache] Neon snapshot write failed", error);
-      throw error;
-    }
-    return;
-  }
-  if (
-    !SHARED_MARKET_SNAPSHOT_PATH ||
-    payload.opportunities.length === 0 ||
-    sharedSnapshotWrite
-  ) return;
-  // The write is atomic; a concurrent worker never sees a partial JSON file.
-  const temporaryPath = `${SHARED_MARKET_SNAPSHOT_PATH}.${process.pid}.${Date.now()}.tmp`;
-  sharedSnapshotWrite = (async () => {
-    try {
-      await writeFile(
-        temporaryPath,
-        JSON.stringify({ storedAt: Date.now(), payload }),
-        { mode: 0o600 },
-      );
-      await rename(temporaryPath, SHARED_MARKET_SNAPSHOT_PATH);
-    } catch (error) {
-      console.warn("[markets-cache] write failed", error);
-    }
-  })().finally(() => {
-    sharedSnapshotWrite = null;
-  });
-  await sharedSnapshotWrite;
+  if (!payload.opportunities.length) return;
+  await getDb().execute(sql`
+    INSERT INTO market_feed_cache (id, payload, stored_at)
+    VALUES ('global', ${JSON.stringify(payload)}::jsonb, now())
+    ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, stored_at = excluded.stored_at
+  `);
 }
 
 const matchupSnapshots = new Map<
@@ -887,73 +817,47 @@ async function computeMarketOpportunities(
   };
 }
 
-async function refreshSnapshot() {
+function emptySnapshot(): MarketsPayload {
+  return { opportunities: [], providers: [], fetchedAt: new Date().toISOString(), fixtureMode: false, stale: true };
+}
+
+async function refreshSnapshot(): Promise<MarketsPayload> {
   if (!refreshPromise) {
-    refreshPromise = computeMarketOpportunities()
-      .then(async (payload) => {
-        // Never replace a verified, non-empty feed with a transient empty
-        // provider response; keep the last known markets visible as stale.
-        if (payload.opportunities.length > 0) {
-          warmSnapshot = { payload, storedAt: Date.now() };
-          await persistSharedMarketSnapshot(payload);
+    refreshPromise = (async () => {
+      // The ten-minute lease is longer than the maximum invocation duration.
+      // Neither a cold browser nor the scheduler can launch overlapping builds.
+      const lease = await acquireJobLease("markets", 600);
+      if (!lease) {
+        const previous = await getMarketOpportunities();
+        return { ...previous, stale: true };
+      }
+      try {
+        const payload = await computeMarketOpportunities();
+        if (!payload.opportunities.length) {
+          await lease.retryAfter(120);
+          const previous = await getMarketOpportunities();
+          return { ...previous, stale: true };
         }
+        await persistSharedMarketSnapshot(payload);
+        warmSnapshot = { payload, storedAt: Date.now() };
         return payload;
-      })
-      .finally(() => {
-        refreshPromise = null;
-      });
+      } catch (error) {
+        await lease.retryAfter(120).catch(() => undefined);
+        throw error;
+      }
+    })().finally(() => { refreshPromise = null; });
   }
   return refreshPromise;
 }
 
-export async function getMarketOpportunities(
-  maxAgeMs = 45_000,
-): Promise<MarketsPayload> {
-  // A server restart must not erase the last successfully computed odds
-  // slate. Railway's scheduler writes this file independently of API workers.
-  // Also reload when a different worker updates the disk after this route's
-  // in-memory copy has aged out.
-  let now = Date.now();
-  if (warmSnapshot && now - warmSnapshot.storedAt < maxAgeMs) {
-    return warmSnapshot.payload;
-  }
+export async function getMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<MarketsPayload> {
+  if (warmSnapshot && Date.now() - warmSnapshot.storedAt < maxAgeMs) return warmSnapshot.payload;
   await restoreSharedMarketSnapshot();
-  now = Date.now();
-  if (warmSnapshot && now - warmSnapshot.storedAt < maxAgeMs) {
-    return warmSnapshot.payload;
+  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
+    return { ...warmSnapshot.payload, stale: Date.now() - warmSnapshot.storedAt >= maxAgeMs };
   }
-
-  if (warmSnapshot) {
-    void refreshSnapshot().catch((error) => {
-      console.warn("[markets-cache] refresh failed", error);
-    });
-    return {
-      ...warmSnapshot.payload,
-      stale: true,
-    };
-  }
-
-  // A cold model build can take several seconds because it may need external
-  // projection, injury, and schedule data. Start that work once, but do not
-  // make every browser request wait indefinitely for it. If the first build
-  // misses the fast-response budget, return an empty transient snapshot and
-  // let the in-flight refresh populate the process cache for the next request.
-  // The client retries, so cards appear as soon as the warm snapshot exists
-  // instead of aborting the request at the browser timeout.
-  const coldRefresh = refreshSnapshot();
-  const fastFallback = new Promise<MarketsPayload>((resolve) => {
-    const timer = setTimeout(() => {
-      resolve({
-        opportunities: [],
-        providers: [],
-        fetchedAt: new Date().toISOString(),
-        fixtureMode: false,
-      });
-    }, 2_500);
-    timer.unref?.();
-  });
-
-  return Promise.race([coldRefresh, fastFallback]);
+  // Never serve an expired slate or start expensive computation on a read.
+  return emptySnapshot();
 }
 
 export async function getFreshMarketOpportunities() {
@@ -1019,12 +923,10 @@ export async function getMarketOpportunitiesForMatchup(
   // Reuse it for game pages instead of rebuilding projections, injury context,
   // and source consensus when someone clicks a game. This restores the
   // near-instant game view while a scoped refresh happens in the background.
-  if (warmSnapshot) {
+  await restoreSharedMarketSnapshot();
+  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
     const filtered = filterPayloadToMatchup(warmSnapshot.payload, key);
     if (filtered.opportunities.length > 0) {
-      if (!matchupRefreshPromises.has(key)) {
-        void refreshMatchupSnapshot(key);
-      }
       return filtered;
     }
   }
@@ -1033,10 +935,7 @@ export async function getMarketOpportunitiesForMatchup(
   if (cached && Date.now() - cached.storedAt < 45_000) {
     return cached.payload;
   }
-  if (cached) {
-    void refreshMatchupSnapshot(key);
-    return cached.payload;
-  }
+  if (cached && Date.now() - cached.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) return { ...cached.payload, stale: true };
 
   return refreshMatchupSnapshot(key);
 }
