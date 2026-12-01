@@ -1,6 +1,7 @@
-import { ingestNflverseSeason } from "@/lib/nfl/nflverse";
+import { currentNflSeason, refreshNflHistoryIfDue } from "@/lib/nfl/nflverse";
 
 export const runtime = "nodejs";
+export const maxDuration = 300;
 
 async function handle(request: Request) {
   const secret = process.env.CRON_SECRET;
@@ -9,9 +10,9 @@ async function handle(request: Request) {
   }
 
   const url = new URL(request.url);
-  const defaultSeason = new Date().getUTCFullYear();
+  const defaultSeason = currentNflSeason();
   const season = Number(url.searchParams.get("season") ?? defaultSeason);
-  const result = await ingestNflverseSeason(season);
+  const result = await refreshNflHistoryIfDue(season);
   return Response.json({ ok: true, ...result });
 }
 
