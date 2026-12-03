@@ -5,12 +5,8 @@ import Image from "next/image";
 import { useSearchParams } from "next/navigation";
 import { RefreshCw, Search, SlidersHorizontal, Star, X } from "lucide-react";
 import { getNflTeam } from "@/lib/nfl/teams";
-import { isPricedOpportunity } from "@/lib/markets/eligibility";
-import { resultsPickKey } from "@/lib/model/results-pick-key";
-import { filterAndSortMarkets } from "@/lib/markets/filters";
 import {
   marketFamilyLabel,
-  marketMatchesSearchIntent,
   parseMarketSearchQuery,
 } from "@/lib/markets/search";
 import type {
@@ -18,7 +14,7 @@ import type {
   MarketFilters,
 } from "@/lib/markets/types";
 import { MarketTable } from "./market-table";
-import { useMarketData } from "./market-data-provider";
+import { useBoardMarkets, useResultsStars } from "./market-data-provider";
 import { teamLogo } from "./subject-visual";
 import { relativeTime } from "@/lib/utils";
 
@@ -65,7 +61,7 @@ function Select({
   );
 }
 
-function FeedStatus() {
+function FeedStatus({ data }: { data: ReturnType<typeof useBoardMarkets> }) {
   const {
     providers,
     refreshing,
@@ -74,7 +70,7 @@ function FeedStatus() {
     displayedCount,
     fetchedAt,
     stale,
-  } = useMarketData();
+  } = data;
 
   return (
     <div className="scrollbar-subtle -mx-1 mb-4 flex flex-nowrap items-center gap-2 overflow-x-auto px-1 pb-1 text-[10px] sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
@@ -183,7 +179,7 @@ function normalizeGameKey(value: string | null) {
     .toUpperCase()
     .split(/[^A-Z]+/)
     .filter(Boolean)
-    .map((team) => (team === "WSH" ? "WAS" : team));
+    .map((team) => (team === "WSH" ? "WAS" : team === "LA" ? "LAR" : team === "JAC" ? "JAX" : team));
   if (teams.length !== 2) return null;
   return teams.toSorted().join("-");
 }
@@ -212,13 +208,11 @@ function LoadingTable() {
 export function MarketExplorer({
   forceStatus,
   emptyMessage,
-  topOnly = true,
 }: {
   forceStatus?: "live" | "pregame";
   emptyMessage?: string;
   topOnly?: boolean;
 }) {
-  const { opportunities, loading, refreshing, error, refresh } = useMarketData();
   const searchParams = useSearchParams();
   const initialGame = normalizeGameKey(searchParams.get("game"));
   const initialTeam = getNflTeam(searchParams.get("team") ?? "");
@@ -234,47 +228,7 @@ export function MarketExplorer({
   });
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [resultsOnly, setResultsOnly] = useState(false);
-  const [resultsStarKeys, setResultsStarKeys] = useState<Set<string>>(
-    () => new Set(),
-  );
-  // Stars forecast the Results scorecard, not personal Tracker positions.
-  useEffect(() => {
-    if (forceStatus) return;
-    let active = true;
-    let controller: AbortController | null = null;
-    const refreshForecast = async () => {
-      controller?.abort();
-      const request = new AbortController();
-      controller = request;
-      const timeout = window.setTimeout(() => request.abort(), 10_000);
-      try {
-        const response = await fetch("/api/results/slated", {
-          cache: "no-store",
-          signal: request.signal,
-        });
-        if (!response.ok) throw new Error("Forecast unavailable");
-        const payload = (await response.json()) as {
-          starred?: Array<{ key: string }>;
-        };
-        if (active) {
-          setResultsStarKeys(
-            new Set((payload.starred ?? []).map((item) => item.key)),
-          );
-        }
-      } catch {
-        if (active && !request.signal.aborted) setResultsStarKeys(new Set());
-      } finally {
-        window.clearTimeout(timeout);
-      }
-    };
-    void refreshForecast();
-    const interval = window.setInterval(() => void refreshForecast(), 90_000);
-    return () => {
-      active = false;
-      controller?.abort();
-      window.clearInterval(interval);
-    };
-  }, [forceStatus]);
+  const { keys: resultsStarKeys, unavailable: starsUnavailable } = useResultsStars(!forceStatus);
 
   const [urlGame, setUrlGame] = useState<string | null>(initialGame);
   const [teamRosterNames, setTeamRosterNames] = useState<Set<string> | null>(
@@ -347,62 +301,24 @@ export function MarketExplorer({
     return () => controller.abort();
   }, [activeGame, needsTeamRoster, resolvedTeamCode]);
 
-  const visible = useMemo(() => {
-    const activeFilters: MarketFilters = {
-      ...filters,
-      // Search intent is handled below instead of requiring a literal phrase
-      // to appear in provider market titles.
-      query: "",
-      status: forceStatus ?? filters.status,
-    };
-
-    // The untouched board remains recommendation-only. Selecting Moneyline or
-    // entering an explicit search turns Markets into a browser so a requested
-    // team/player contract is not hidden simply because its edge is <= 0.
-    const browseAllMoneylines =
-      activeFilters.family === "moneyline" || searchMoneylineOnly;
-    const browseExplicitSearch = Boolean(searchIntent.normalized);
-    let eligible = opportunities.filter(
-      (market) =>
-        isPricedOpportunity(market) &&
-        (resultsOnly
-          ? resultsStarKeys.has(resultsPickKey({
-              platform: market.platform,
-              platformMarketId: market.platformMarketId,
-              platformOutcomeId: market.platformOutcomeId,
-              side: market.recommendedSide,
-            }))
-          : browseAllMoneylines ||
-            browseExplicitSearch ||
-            (market.edgeBps ?? 0) > 0),
-    );
-
-    if (activeGame) {
-      eligible = eligible.filter(
-        (market) => market.canonical?.matchup === activeGame,
-      );
-    }
-
-    if (searchIntent.normalized) {
-      eligible = eligible.filter((market) =>
-        marketMatchesSearchIntent(market, searchIntent, activeRosterNames),
-      );
-    }
-
-    const sorted = filterAndSortMarkets(eligible, activeFilters);
-    return sorted.slice(0, topOnly ? 1_500 : 1_500);
-  }, [
-    activeGame,
-    filters,
-    forceStatus,
-    opportunities,
-    resultsOnly,
-    resultsStarKeys,
-    searchIntent,
-    searchMoneylineOnly,
-    activeRosterNames,
-    topOnly,
-  ]);
+  const boardQuery = useMemo(() => {
+    const params = new URLSearchParams({
+      q: deferredQuery, platform: filters.platform, status: forceStatus ?? filters.status,
+      type: filters.family, side: filters.side, sort: filters.sort,
+      ...(forceStatus === "live" ? { live: "1" } : {}),
+      ...(activeGame ? { game: activeGame } : {}),
+      ...(resultsOnly ? { results: "1", stars: JSON.stringify([...resultsStarKeys]) } : {}),
+      ...(activeRosterNames ? { roster: JSON.stringify([...activeRosterNames]) } : {}),
+    });
+    const values = { priceMin: filters.minPriceBps, priceMax: filters.maxPriceBps,
+      modelMin: filters.minModelBps, edgeMin: filters.minEdgeBps,
+      liquidityMin: filters.minLiquidityCents, hitRateMin: filters.minHitRateBps };
+    for (const [key, value] of Object.entries(values)) if (value !== null) params.set(key, String(value / 100));
+    return params.toString();
+  }, [activeGame, activeRosterNames, deferredQuery, filters, forceStatus, resultsOnly, resultsStarKeys]);
+  const board = useBoardMarkets(boardQuery, forceStatus === "live", !activeRosterLoading);
+  const { opportunities, loading, refreshing, error, refresh } = board;
+  const visible = opportunities;
 
   const activeAdvanced = [
     filters.minModelBps,
@@ -599,7 +515,8 @@ export function MarketExplorer({
         ) : null}
       </div>
 
-      <FeedStatus />
+      <FeedStatus data={board} />
+      {!forceStatus && starsUnavailable ? <p className="mb-3 text-xs text-warning">Results watchlist refresh delayed. Any remaining stars are from the last successful refresh.</p> : null}
       {!forceStatus && resultsStarKeys.size > 0 ? (
         <div className="mb-4 flex min-w-0 flex-col gap-3 rounded-xl border bg-surface/70 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -665,6 +582,7 @@ export function MarketExplorer({
           }
         />
       )}
+      {board.hasMore && !resultsOnly ? <div className="mt-5 flex justify-center"><button type="button" disabled={refreshing} onClick={board.loadMore} className="h-11 rounded-xl border bg-surface px-5 text-xs font-semibold disabled:opacity-50">Load 30 more</button></div> : null}
     </>
   );
 }
