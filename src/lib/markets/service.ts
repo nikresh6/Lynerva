@@ -70,7 +70,7 @@ async function restoreSharedMarketSnapshot(): Promise<void> {
       const rows = await getDb().execute(
         sql`SELECT payload, stored_at FROM market_feed_cache WHERE id = 'global'
           AND stored_at >= now() - interval '35 minutes'
-          AND stored_at > ${new Date(warmSnapshot?.storedAt ?? 0).toISOString()}::timestamptz`,
+          AND date_trunc('milliseconds', stored_at) > ${new Date(warmSnapshot?.storedAt ?? 0).toISOString()}::timestamptz`,
       );
       const record = rows[0] as Record<string, unknown> | undefined;
       const timestamp = record?.stored_at;
