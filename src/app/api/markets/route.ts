@@ -9,6 +9,9 @@ import {
   riskReturn,
 } from "@/lib/markets/math";
 import type { MarketOpportunity, MarketSide } from "@/lib/markets/types";
+import { filterAndSortMarkets, parseMarketFilters } from "@/lib/markets/filters";
+import { marketMatchesSearchIntent, parseMarketSearchQuery } from "@/lib/markets/search";
+import { resultsPickKey } from "@/lib/model/results-pick-key";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -107,8 +110,25 @@ function expandOverUnderSides(market: MarketOpportunity) {
     .filter((row): row is MarketOpportunity => row !== null);
 }
 
+function normalizeMatchup(value: string) {
+  return value.toUpperCase().split(/[^A-Z]+/).filter(Boolean)
+    .map(team => team === "WSH" ? "WAS" : team === "JAC" ? "JAX" : team === "LA" ? "LAR" : team)
+    .toSorted().join("-");
+}
+
+function readList(value: string | null): string[] {
+  try {
+    const parsed: unknown = JSON.parse(value ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string").slice(0, 150) : [];
+  } catch { return []; }
+}
+
 export async function GET(request: Request) {
-  const live = new URL(request.url).searchParams.get("live") === "1";
+  const params = new URL(request.url).searchParams;
+  const board = params.get("board") === "1";
+  const live = params.get("live") === "1";
+  const game = normalizeMatchup(params.get("game") ?? "");
+  const limit = Math.min(300, Math.max(30, Number(params.get("limit")) || 30));
   // Pregame pages can rely on the five-minute background model refresh. Live
   // pages keep a much tighter refresh budget for score and pace context.
   const payload = await getMarketOpportunities(live ? 5 * 60_000 : 10 * 60_000);
@@ -125,7 +145,7 @@ export async function GET(request: Request) {
   }
   const etag = `W/"markets-${payload.fetchedAt}"`;
 
-  if (request.headers.get("if-none-match") === etag) {
+  if (!board && request.headers.get("if-none-match") === etag) {
     return new Response(null, {
       status: 304,
       headers: {
@@ -135,14 +155,42 @@ export async function GET(request: Request) {
     });
   }
 
-  const rated = payload.opportunities.filter(
+  const filters = parseMarketFilters(Object.fromEntries(params));
+  const scoped = board ? payload.opportunities.filter(market =>
+    (!game || normalizeMatchup(market.canonical?.matchup ?? "") === game) &&
+    (filters.status === "all" || (filters.status === "live") === market.isLive)
+  ) : payload.opportunities;
+  const rated = scoped.filter(
     (market) => market.model.probabilityBps !== null,
   );
   const priced = rated.filter(isPricedOpportunity);
-  const opportunities = priced
-    .flatMap(expandOverUnderSides)
-    .filter(isPricedOpportunity)
-    .map((market) => ({
+  let selected = priced.flatMap(expandOverUnderSides).filter(isPricedOpportunity);
+  let totalGroups = new Set(selected.map(groupKey)).size;
+  if (board) {
+    const intent = parseMarketSearchQuery(filters.query);
+    const stars = new Set(readList(params.get("stars")));
+    const resultsOnly = params.get("results") === "1";
+    const roster = params.has("roster") ? new Set(readList(params.get("roster"))) : null;
+    const browse = filters.family === "moneyline" || Boolean(intent.normalized) || Boolean(game);
+    selected = selected.filter(market => {
+      const key = resultsPickKey({ platform: market.platform, platformMarketId: market.platformMarketId,
+        platformOutcomeId: market.platformOutcomeId, side: market.recommendedSide });
+      return (resultsOnly ? stars.has(key) : browse || (market.edgeBps ?? 0) > 0) &&
+        (!intent.normalized || marketMatchesSearchIntent(market, intent, roster));
+    });
+    const sorted = filterAndSortMarkets(selected, { ...filters, query: "" });
+    const groups = new Map<string, MarketOpportunity[]>();
+    for (const market of sorted) {
+      const key = resultsOnly ? resultsPickKey({ platform: market.platform, platformMarketId: market.platformMarketId,
+        platformOutcomeId: market.platformOutcomeId, side: market.recommendedSide }) : groupKey(market);
+      const group = groups.get(key) ?? [];
+      group.push(market);
+      groups.set(key, group);
+    }
+    totalGroups = groups.size;
+    selected = [...groups.values()].slice(0, limit).flat();
+  }
+  const opportunities = selected.map((market) => ({
       ...market,
       resolutionRules: null,
       model: {
@@ -163,7 +211,8 @@ export async function GET(request: Request) {
         error: provider.error,
       })),
       ratedCount: rated.length,
-      displayedCount: Math.min(30, new Set(opportunities.map(groupKey)).size),
+      displayedCount: board ? Math.min(limit, totalGroups) : Math.min(30, totalGroups),
+      totalGroups,
       fetchedAt: payload.fetchedAt,
       stale: payload.stale ?? false,
     },
@@ -173,7 +222,7 @@ export async function GET(request: Request) {
         // let an edge cache keep serving a pre-news model after the server has
         // already recomputed it.
         "Cache-Control": "no-store, max-age=0",
-        ETag: etag,
+        ...(board ? {} : { ETag: etag }),
       },
     },
   );
