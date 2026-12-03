@@ -303,7 +303,7 @@ export function MarketExplorer({
 
   const boardQuery = useMemo(() => {
     const params = new URLSearchParams({
-      q: deferredQuery, platform: filters.platform, status: forceStatus ?? filters.status,
+      q: urlGame ? "" : deferredQuery, platform: filters.platform, status: forceStatus ?? filters.status,
       type: filters.family, side: filters.side, sort: filters.sort,
       ...(forceStatus === "live" ? { live: "1" } : {}),
       ...(activeGame ? { game: activeGame } : {}),
@@ -315,7 +315,7 @@ export function MarketExplorer({
       liquidityMin: filters.minLiquidityCents, hitRateMin: filters.minHitRateBps };
     for (const [key, value] of Object.entries(values)) if (value !== null) params.set(key, String(value / 100));
     return params.toString();
-  }, [activeGame, activeRosterNames, deferredQuery, filters, forceStatus, resultsOnly, resultsStarKeys]);
+  }, [activeGame, activeRosterNames, deferredQuery, filters, forceStatus, resultsOnly, resultsStarKeys, urlGame]);
   const board = useBoardMarkets(boardQuery, forceStatus === "live", !activeRosterLoading);
   const { opportunities, loading, refreshing, error, refresh } = board;
   const visible = opportunities;
@@ -517,7 +517,7 @@ export function MarketExplorer({
 
       <FeedStatus data={board} />
       {!forceStatus && starsUnavailable ? <p className="mb-3 text-xs text-warning">Results watchlist refresh delayed. Any remaining stars are from the last successful refresh.</p> : null}
-      {!forceStatus && resultsStarKeys.size > 0 ? (
+      {!forceStatus ? (
         <div className="mb-4 flex min-w-0 flex-col gap-3 rounded-xl border bg-surface/70 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-amber-500/10 text-amber-500">
@@ -531,7 +531,7 @@ export function MarketExplorer({
                 </span>
               </p>
               <p className="text-[11px] leading-4 text-muted">
-                Starred picks may change before kickoff.
+                {resultsStarKeys.size ? "Starred picks may change before kickoff." : "No verified Results selections available yet."}
               </p>
             </div>
           </div>
@@ -544,6 +544,7 @@ export function MarketExplorer({
               setAdvancedOpen(false);
               window.history.replaceState({}, "", window.location.pathname);
             }}
+            disabled={!resultsOnly && resultsStarKeys.size === 0}
             aria-pressed={resultsOnly}
             className={
               resultsOnly
