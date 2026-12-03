@@ -1,4 +1,6 @@
 import { after } from "next/server";
+import { acquireJobLease } from "@/lib/background/job-lease";
+import { persistMarkets } from "@/lib/markets/persist";
 import { getMarketOpportunities, getFreshMarketOpportunities } from "@/lib/markets/service";
 import { currentNflSeason, refreshNflHistoryIfDue } from "@/lib/nfl/nflverse";
 import { isPricedOpportunity } from "@/lib/markets/eligibility";
@@ -17,6 +19,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 let lastMaintenanceQueuedAt = 0;
+let lastPredictionQueuedAt = 0;
 
 function marketKey(market: MarketOpportunity) {
   return `${market.platform}:${market.platformMarketId}:${market.platformOutcomeId ?? "yes"}`;
@@ -141,6 +144,34 @@ export async function GET(request: Request) {
       catch (error) { console.error("[nflverse-maintenance] failed", error); }
       try { await getFreshMarketOpportunities(); }
       catch (error) { console.error("[market-maintenance] failed", error); }
+    });
+  }
+  // Persist the actual recent pregame snapshot separately from the read response.
+  // The public warmer replaced the old scheduler but was not recording predictions.
+  if (!payload.stale && payload.opportunities.length && Date.now() - lastPredictionQueuedAt > 60_000) {
+    lastPredictionQueuedAt = Date.now();
+    after(async () => {
+      const lease = await acquireJobLease("market-predictions", 600);
+      if (!lease) return;
+      try {
+        const pregame = payload.opportunities.filter(market => !market.isLive &&
+          market.canonical && market.model.probabilityBps !== null && market.executablePriceBps !== null);
+        const sorted = pregame.toSorted((a,b) => (b.lynervaScore ?? -1) - (a.lynervaScore ?? -1));
+        // Reserve coverage for every upcoming game rather than letting Sunday drown out TNF.
+        const counts = new Map<string, number>();
+        const keep = sorted.filter(market => {
+          const key = market.canonical?.matchup ?? "";
+          if (market.canonical?.family === "moneyline") return true;
+          const count = counts.get(key) ?? 0;
+          if (count >= 10) return false;
+          counts.set(key, count + 1);
+          return true;
+        }).slice(0, 160);
+        await persistMarkets({ ...payload, opportunities: keep }, { snapshotOnly: true });
+      } catch (error) {
+        await lease.retryAfter(120).catch(() => undefined);
+        console.error("[market-prediction-persistence] failed", error);
+      }
     });
   }
   const etag = `W/"markets-${payload.fetchedAt}"`;
