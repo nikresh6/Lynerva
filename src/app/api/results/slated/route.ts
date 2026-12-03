@@ -4,8 +4,10 @@ import { resultsPickKey } from "@/lib/model/results-pick-key";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  try {
+let cached: { at: number; body: unknown } | null = null;
+let pending: Promise<unknown> | null = null;
+
+async function readShortlist() {
     const week = await getUpcomingScorecard();
     const currentlySlated = week?.picks.filter(
       (pick) =>
@@ -13,8 +15,7 @@ export async function GET() {
         pick.platform &&
         pick.platformMarketId,
     ) ?? [];
-    return Response.json(
-      {
+    return {
         week: week?.label ?? null,
         expectedPicks: week?.expectedPicks ?? 15,
         starred: currentlySlated.map((pick) => ({
@@ -28,9 +29,19 @@ export async function GET() {
           lockAt: pick.lockAt,
         })),
         generatedAt: new Date().toISOString(),
-      },
-      { headers: { "Cache-Control": "no-store, max-age=0" } },
-    );
+      };
+}
+
+export async function GET() {
+  try {
+    if (!cached || Date.now() - cached.at >= 30_000) {
+      if (!pending) pending = readShortlist().then(body => {
+        cached = { at: Date.now(), body };
+        return body;
+      }).finally(() => { pending = null; });
+      await pending;
+    }
+    return Response.json(cached!.body, { headers: { "Cache-Control": "no-store, max-age=0" } });
   } catch (error) {
     console.error("Results shortlist unavailable", error);
     return Response.json(
