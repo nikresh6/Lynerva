@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { createHash } from "node:crypto";
 import { acquireJobLease } from "@/lib/background/job-lease";
 import { persistMarkets } from "@/lib/markets/persist";
 import { getMarketOpportunities, getFreshMarketOpportunities } from "@/lib/markets/service";
@@ -20,6 +21,20 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 let lastMaintenanceQueuedAt = 0;
 let lastPredictionQueuedAt = 0;
+// Cache expansion by immutable source row and cache serialized pages per snapshot.
+// Bounded memory prevents unique searches from filling a warm worker.
+let expandedRows = new WeakMap<MarketOpportunity, MarketOpportunity[]>();
+let expandedSnapshot = "";
+const pageCache = new Map<string, { body: string; etag: string }>();
+let pageCacheBytes = 0;
+const PAGE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+
+function cachedResponse(request: Request, page: {body: string; etag: string}) {
+  const headers = { "Cache-Control": "private, no-cache", ETag: page.etag, "Content-Type": "application/json" };
+  return request.headers.get("if-none-match") === page.etag
+    ? new Response(null, { status: 304, headers })
+    : new Response(page.body, { headers });
+}
 
 function marketKey(market: MarketOpportunity) {
   return `${market.platform}:${market.platformMarketId}:${market.platformOutcomeId ?? "yes"}`;
@@ -135,7 +150,13 @@ export async function GET(request: Request) {
   // Pregame pages can rely on the five-minute background model refresh. Live
   // pages keep a much tighter refresh budget for score and pace context.
   const payload = await getMarketOpportunities(live ? 5 * 60_000 : 10 * 60_000);
-  if ((payload.stale || !payload.opportunities.length) && Date.now() - lastMaintenanceQueuedAt > 60_000) {
+  const ageMs = Date.now() - Date.parse(payload.fetchedAt);
+  // Scheduled bare requests are the normal maintenance driver. Interactive
+  // reads only rescue an empty or substantially overdue feed.
+  const maintenanceRead = !board && params.get("full") !== "1";
+  const needsRescue = !payload.opportunities.length || (payload.stale && ageMs > 15 * 60_000);
+  if ((maintenanceRead ? payload.stale || !payload.opportunities.length : needsRescue) &&
+      Date.now() - lastMaintenanceQueuedAt > 60_000) {
     lastMaintenanceQueuedAt = Date.now();
     // Next after() keeps the invocation alive after sending the quick response.
     // Persistent leases prevent concurrent clients from running duplicate work.
@@ -148,7 +169,7 @@ export async function GET(request: Request) {
   }
   // Persist the actual recent pregame snapshot separately from the read response.
   // The public warmer replaced the old scheduler but was not recording predictions.
-  if (!payload.stale && payload.opportunities.length && Date.now() - lastPredictionQueuedAt > 60_000) {
+  if ((maintenanceRead || needsRescue) && !payload.stale && payload.opportunities.length && Date.now() - lastPredictionQueuedAt > 60_000) {
     lastPredictionQueuedAt = Date.now();
     after(async () => {
       const lease = await acquireJobLease("market-predictions", 600);
@@ -186,6 +207,19 @@ export async function GET(request: Request) {
     });
   }
 
+  // Discard old prepared pages on each new snapshot, not each request.
+  if (expandedSnapshot !== payload.fetchedAt) {
+    expandedSnapshot = payload.fetchedAt;
+    expandedRows = new WeakMap();
+    pageCache.clear();
+    pageCacheBytes = 0;
+  }
+  const cacheKey = board && payload.opportunities.length
+    ? JSON.stringify([payload.fetchedAt, Boolean(payload.stale), [...params.entries()].sort(([a],[b]) => a.localeCompare(b))])
+    : null;
+  const hit = cacheKey ? pageCache.get(cacheKey) : undefined;
+  if (hit) return cachedResponse(request, hit);
+
   const filters = parseMarketFilters(Object.fromEntries(params));
   const scoped = board ? payload.opportunities.filter(market =>
     (!game || normalizeMatchup(market.canonical?.matchup ?? "") === game) &&
@@ -195,7 +229,13 @@ export async function GET(request: Request) {
     (market) => market.model.probabilityBps !== null,
   );
   const priced = rated.filter(isPricedOpportunity);
-  let selected = priced.flatMap(expandOverUnderSides).filter(isPricedOpportunity);
+  let selected = priced.flatMap(market => {
+    const existing = expandedRows.get(market);
+    if (existing) return existing;
+    const rows = expandOverUnderSides(market).filter(isPricedOpportunity);
+    expandedRows.set(market, rows);
+    return rows;
+  });
   let totalGroups = new Set(selected.map(groupKey)).size;
   if (board) {
     const intent = parseMarketSearchQuery(filters.query);
@@ -230,8 +270,7 @@ export async function GET(request: Request) {
       },
     }));
 
-  return Response.json(
-    {
+  const body = {
       opportunities,
       providers: payload.providers.map((provider) => ({
         provider: provider.provider,
@@ -246,8 +285,24 @@ export async function GET(request: Request) {
       totalGroups,
       fetchedAt: payload.fetchedAt,
       stale: payload.stale ?? false,
-    },
-    {
+    };
+  if (cacheKey) {
+    const serialized = JSON.stringify(body);
+    const page = { body: serialized, etag: `W/"board-${createHash("sha256").update(serialized).digest("hex").slice(0, 24)}"` };
+    const bytes = Buffer.byteLength(serialized);
+    if (bytes <= PAGE_CACHE_MAX_BYTES) {
+      while (pageCache.size >= 12 || pageCacheBytes + bytes > PAGE_CACHE_MAX_BYTES) {
+        const oldest = pageCache.keys().next().value;
+        if (oldest === undefined) break;
+        pageCacheBytes -= Buffer.byteLength(pageCache.get(oldest)!.body);
+        pageCache.delete(oldest);
+      }
+      pageCache.set(cacheKey, page);
+      pageCacheBytes += bytes;
+    }
+    return cachedResponse(request, page);
+  }
+  return Response.json(body, {
       headers: {
         // Injury and lineup context can change minutes before kickoff. Do not
         // let an edge cache keep serving a pre-news model after the server has
