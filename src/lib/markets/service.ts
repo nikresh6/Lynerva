@@ -69,7 +69,8 @@ async function restoreSharedMarketSnapshot(): Promise<void> {
     try {
       const rows = await getDb().execute(
         sql`SELECT payload, stored_at FROM market_feed_cache WHERE id = 'global'
-          AND stored_at >= now() - interval '35 minutes'`,
+          AND stored_at >= now() - interval '35 minutes'
+          AND stored_at > ${new Date(warmSnapshot?.storedAt ?? 0).toISOString()}::timestamptz`,
       );
       const record = rows[0] as Record<string, unknown> | undefined;
       const timestamp = record?.stored_at;
@@ -851,7 +852,8 @@ async function refreshSnapshot(): Promise<MarketsPayload> {
 }
 
 export async function getMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<MarketsPayload> {
-  if (warmSnapshot && Date.now() - warmSnapshot.storedAt < maxAgeMs) return warmSnapshot.payload;
+  // A timestamp predicate keeps unchanged 23 MB snapshots out of the worker.
+  // Poll the lightweight index even while the previous snapshot is usable.
   await restoreSharedMarketSnapshot();
   if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
     return { ...warmSnapshot.payload, stale: Date.now() - warmSnapshot.storedAt >= maxAgeMs };
