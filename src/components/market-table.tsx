@@ -1332,7 +1332,7 @@ export function MarketTable({
 }) {
   const [selected, setSelected] = useState<MarketOpportunity | null>(null);
   const [alternateGroup, setAlternateGroup] = useState<{ key: string; lines: MarketOpportunity[] } | null>(null);
-  const [visibleCount, setVisibleCount] = useState(12);
+  
 
   const groups = useMemo(() => {
     const sorted = markets.toSorted((a, b) => (b.lynervaScore ?? -1) - (a.lynervaScore ?? -1));
@@ -1368,19 +1368,18 @@ export function MarketTable({
 
     // The board is a pure score ranking. Stat-family differences belong in
     // probability calibration, never in forced leaderboard slots.
-    return allGroups.slice(0, 30);
+    return allGroups;
   }, [markets, resultsOnly]);
 
   const playerNames = useMemo(
     () =>
       groups
-        .slice(0, resultsOnly ? 30 : visibleCount)
         .map(({ best }) => best.canonical?.subject ?? "")
         .filter(Boolean),
-    [groups, visibleCount, resultsOnly],
+    [groups],
   );
   const visuals = usePlayerVisuals(playerNames);
-  const visibleGroups = groups.slice(0, resultsOnly ? 30 : visibleCount);
+  const visibleGroups = groups;
 
   if (!groups.length) {
     return (
@@ -1498,7 +1497,7 @@ export function MarketTable({
                     onClick={() => setAlternateGroup({ key, lines: alternates })}
                     className="flex w-full items-center justify-between px-4 py-3 text-xs font-medium text-muted transition-colors hover:bg-surface-raised hover:text-foreground"
                   >
-                    <span>{alternates.length} alternate line{alternates.length === 1 ? "" : "s"}</span>
+                    <span>{alternates.length} alternate line{alternates.length === 1 ? "" : "s"}{alternates.some(alt => resultsStarKeys.has(resultsPickKey({ platform: alt.platform, platformMarketId: alt.platformMarketId, platformOutcomeId: alt.platformOutcomeId, side: alt.recommendedSide }))) ? <Star className="ml-1 inline size-3 fill-current text-amber-500" aria-label="Results pick among alternate lines" /> : null}</span>
                     <ChevronDown size={14} />
                   </button>
                 </div>
@@ -1507,21 +1506,6 @@ export function MarketTable({
           );
         })}
       </div>
-
-      {visibleGroups.length < groups.length ? (
-        <div className="mt-5 flex flex-col items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setVisibleCount((count) => Math.min(count + 12, groups.length))}
-            className="h-11 rounded-xl border bg-surface px-5 text-xs font-semibold transition-colors hover:border-border-strong hover:bg-surface-raised"
-          >
-            Show 12 more
-          </button>
-          <span className="text-[10px] text-faint">
-            Showing {visibleGroups.length} of {groups.length} ranked picks
-          </span>
-        </div>
-      ) : null}
 
       {alternateGroup ? (
         <div className="fixed inset-0 z-[65] grid place-items-center p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Alternate lines">
@@ -1546,6 +1530,7 @@ export function MarketTable({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-base font-semibold">
+                        {resultsStarKeys.has(resultsPickKey({ platform: alt.platform, platformMarketId: alt.platformMarketId, platformOutcomeId: alt.platformOutcomeId, side: alt.recommendedSide })) ? <Star className="mr-1.5 inline size-4 fill-current text-amber-500" aria-label="Projected Results pick" /> : null}
                         <span className="mr-1.5 text-positive">{displayPickSide(alt)}</span>
                         {alt.canonical?.threshold ?? displayMarketTitle(alt)}
                       </div>
