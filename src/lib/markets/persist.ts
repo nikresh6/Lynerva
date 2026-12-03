@@ -79,7 +79,7 @@ function stateSignature(parts: unknown[]) {
   return JSON.stringify(parts);
 }
 
-export async function persistMarkets(payload: MarketsPayload) {
+export async function persistMarkets(payload: MarketsPayload, options: { snapshotOnly?: boolean } = {}) {
   const db = getDb();
   const now = new Date();
   let listingsStored = 0;
@@ -242,7 +242,7 @@ export async function persistMarkets(payload: MarketsPayload) {
     }),
   );
 
-  for (const { season, week } of projectionWindows.values()) {
+  for (const { season, week } of options.snapshotOnly ? [] : projectionWindows.values()) {
     const sourceStatLines = await getWeeklyProjectionStatSnapshots(season, week);
     for (const point of sourceStatLines) {
       // A weekly projection page can keep already-finished Sunday players
