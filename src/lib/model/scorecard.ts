@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import {
   marketListings,
@@ -810,7 +810,12 @@ export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
     .innerJoin(marketListings, eq(marketListings.id, predictions.listingId))
     .innerJoin(normalizedMarkets, eq(normalizedMarkets.id, predictions.normalizedMarketId))
     .where(
-      gte(predictions.predictedAt, new Date(now.getTime() - PREVIEW_LOOKBACK_MS)),
+      and(
+        gte(predictions.predictedAt, new Date(now.getTime() - PREVIEW_LOOKBACK_MS)),
+        sql`${predictions.features}->>'projectionSeason' = ${String(season)}`,
+        sql`${predictions.features}->>'projectionWeek' = ${String(week)}`,
+        sql`coalesce(${predictions.features}->>'live', 'false') <> 'true'`,
+      ),
     )
     .orderBy(desc(predictions.predictedAt))
     .limit(8_000);
