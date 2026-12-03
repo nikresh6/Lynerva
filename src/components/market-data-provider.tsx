@@ -319,7 +319,7 @@ export function MarketDataProvider({
             headers["If-None-Match"] = lastEtagRef.current;
           }
           response = await fetch(
-            pathname.startsWith("/live") ? "/api/markets?live=1" : "/api/markets",
+            pathname.startsWith("/live") ? "/api/markets?full=1&live=1" : "/api/markets?full=1",
             {
               cache: "no-store",
               headers,
@@ -473,6 +473,7 @@ interface BoardPayload extends MarketClientPayload {
   totalGroups?: number;
 }
 const boardCache = new Map<string, BoardPayload>();
+const boardEtags = new Map<string, string>();
 const blankBoard: BoardPayload = { opportunities: [], providers: [], ratedCount: 0, displayedCount: 0, fetchedAt: "", totalGroups: 0 };
 
 export function useBoardMarkets(query: string, live = false, enabled = true) {
@@ -495,11 +496,19 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
       setPending(true);
       const timeout = window.setTimeout(() => controller.abort(), 12_000);
       try {
-        const response = await fetch("/api/markets?board=1&" + key, { cache: "no-store", signal: controller.signal });
+        const etag = boardEtags.get(key);
+        const response = await fetch("/api/markets?board=1&" + key, { cache: "no-store", signal: controller.signal,
+          headers: etag && boardCache.has(key) ? { "If-None-Match": etag } : {} });
+        if (response.status === 304 && boardCache.has(key)) {
+          if (!disposed) { setSnapshot({ key, data: boardCache.get(key)! }); setFailure(null); }
+          return;
+        }
         if (!response.ok) throw new Error("Market refresh failed");
         const next = await response.json() as BoardPayload;
         if (!next.providers.length && !next.opportunities.length) throw new Error("Market feed is warming. Retrying.");
         if (disposed) return;
+        const nextEtag = response.headers.get("etag");
+        if (nextEtag) boardEtags.set(key, nextEtag); else boardEtags.delete(key);
         setSnapshot(previous => {
           const earlier = previous?.key === key ? previous.data : boardCache.get(key);
           const data = earlier ? { ...next, ...annotateMovements(earlier, next) } : next;
@@ -508,6 +517,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
             const first = boardCache.keys().next().value;
             if (first === undefined) break;
             boardCache.delete(first);
+            boardEtags.delete(first);
           }
           return { key, data };
         });
@@ -523,7 +533,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
     void load();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void load();
-    }, live ? 10_000 : 20_000);
+    }, live ? 30_000 : 60_000);
     return () => {
       disposed = true;
       requestRef.current?.abort();
@@ -577,7 +587,7 @@ export function useResultsStars(enabled = true) {
       }
     };
     void load();
-    const interval = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 45_000);
+    const interval = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 90_000);
     return () => { disposed = true; controller?.abort(); window.clearInterval(interval); };
   }, [enabled]);
   return { keys, unavailable };
