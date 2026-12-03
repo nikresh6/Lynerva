@@ -2,6 +2,7 @@
 
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -44,8 +45,6 @@ const STORAGE_MAX_AGE = 15 * 60_000;
 
 function routeNeedsMarkets(pathname: string) {
   return (
-    pathname === "/" ||
-    pathname.startsWith("/live") ||
     pathname.startsWith("/builder") ||
     pathname.startsWith("/tracker")
   );
@@ -468,4 +467,118 @@ export function useMarketData() {
     throw new Error("useMarketData must be used inside MarketDataProvider");
   }
   return value;
+}
+
+interface BoardPayload extends MarketClientPayload {
+  totalGroups?: number;
+}
+const boardCache = new Map<string, BoardPayload>();
+const blankBoard: BoardPayload = { opportunities: [], providers: [], ratedCount: 0, displayedCount: 0, fetchedAt: "", totalGroups: 0 };
+
+export function useBoardMarkets(query: string, live = false, enabled = true) {
+  const [page, setPage] = useState({ query, limit: 30 });
+  const limit = page.query === query ? page.limit : 30;
+  const key = query + "&limit=" + limit;
+  const [snapshot, setSnapshot] = useState<{ key: string; data: BoardPayload } | null>(null);
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+  const requestRef = useRef<AbortController | null>(null);
+  const [retry, setRetry] = useState(0);
+  const refresh = useCallback(async () => { setRetry(value => value + 1); }, []);
+  useEffect(() => {
+    if (!enabled) return;
+    let disposed = false;
+    const load = async () => {
+      if (disposed || requestRef.current) return;
+      const controller = new AbortController();
+      requestRef.current = controller;
+      setPending(true);
+      const timeout = window.setTimeout(() => controller.abort(), 12_000);
+      try {
+        const response = await fetch("/api/markets?board=1&" + key, { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("Market refresh failed");
+        const next = await response.json() as BoardPayload;
+        if (!next.providers.length && !next.opportunities.length) throw new Error("Market feed is warming. Retrying.");
+        if (disposed) return;
+        setSnapshot(previous => {
+          const earlier = previous?.key === key ? previous.data : boardCache.get(key);
+          const data = earlier ? { ...next, ...annotateMovements(earlier, next) } : next;
+          boardCache.set(key, data);
+          while (boardCache.size > 12) {
+            const first = boardCache.keys().next().value;
+            if (first === undefined) break;
+            boardCache.delete(first);
+          }
+          return { key, data };
+        });
+        setFailure(null);
+      } catch {
+        if (!disposed) setFailure({ key, message: "Market refresh delayed. Retrying automatically." });
+      } finally {
+        window.clearTimeout(timeout);
+        if (requestRef.current === controller) requestRef.current = null;
+        if (!disposed) setPending(false);
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, live ? 10_000 : 20_000);
+    return () => {
+      disposed = true;
+      requestRef.current?.abort();
+      requestRef.current = null;
+      window.clearInterval(timer);
+    };
+  }, [key, live, enabled, retry]);
+  const previousKey = snapshot?.key;
+  const sameScope = previousKey?.startsWith(query + "&limit=");
+  const data = snapshot?.key === key ? snapshot.data : boardCache.get(key) ?? (sameScope ? snapshot!.data : blankBoard);
+  const error = failure?.key === key ? failure.message : null;
+  return {
+    ...data, stale: data.stale || Boolean(error && data.fetchedAt),
+    loading: enabled && !data.fetchedAt && !error,
+    refreshing: enabled && pending, error, refresh,
+    hasMore: (data.totalGroups ?? 0) > limit && limit < 300,
+    loadMore: () => setPage({ query, limit: Math.min(limit + 30, 300) }),
+  };
+}
+
+export function useResultsStars(enabled = true) {
+  const [keys, setKeys] = useState<Set<string>>(() => new Set());
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let disposed = false;
+    let controller: AbortController | null = null;
+    let lastSuccess = 0;
+    const load = async () => {
+      if (controller) return;
+      const current = new AbortController();
+      controller = current;
+      const timeout = window.setTimeout(() => current.abort(), 20_000);
+      try {
+        const response = await fetch("/api/results/slated", { cache: "no-store", signal: current.signal });
+        if (!response.ok) throw new Error("Results unavailable");
+        const payload = await response.json() as { starred?: Array<{ key: string }> };
+        if (!disposed) {
+          setKeys(new Set((payload.starred ?? []).map(item => item.key)));
+          setUnavailable(false);
+          lastSuccess = Date.now();
+        }
+      } catch {
+        if (!disposed) {
+          setUnavailable(true);
+          if (Date.now() - lastSuccess > 5 * 60_000) setKeys(new Set());
+        }
+      } finally {
+        window.clearTimeout(timeout);
+        if (controller === current) controller = null;
+      }
+    };
+    void load();
+    const interval = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 45_000);
+    return () => { disposed = true; controller?.abort(); window.clearInterval(interval); };
+  }, [enabled]);
+  return { keys, unavailable };
 }
