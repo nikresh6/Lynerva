@@ -3,12 +3,13 @@
 import Link from "next/link";
 import Image from "next/image";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, X } from "lucide-react";
+import { ArrowUpRight, Star, X } from "lucide-react";
 import type { LiveNflGame } from "@/lib/nfl/live";
 import type { MarketOpportunity } from "@/lib/markets/types";
 import { formatPercent, titleCase } from "@/lib/utils";
 import { BetLab } from "./market-table";
-import { useMarketData } from "./market-data-provider";
+import { useBoardMarkets, useResultsStars } from "./market-data-provider";
+import { resultsPickKey } from "@/lib/model/results-pick-key";
 import { PlatformMark } from "./platform-mark";
 import { usePlayerVisuals, type PlayerVisualData } from "./player-visuals";
 import { SubjectVisual, teamLogo } from "./subject-visual";
@@ -19,7 +20,7 @@ function normalizeMatchup(value: string | null | undefined) {
     .split(/[^A-Za-z]+/)
     .map((team) => team.trim().toUpperCase())
     .filter(Boolean)
-    .map((team) => (team === "WSH" ? "WAS" : team))
+    .map((team) => (team === "WSH" ? "WAS" : team === "LA" ? "LAR" : team === "JAC" ? "JAX" : team))
     .toSorted()
     .join("-");
 }
@@ -124,7 +125,7 @@ function groupBestMarkets(markets: MarketOpportunity[]) {
     if (!groups.has(key)) groups.set(key, market);
   }
 
-  return [...groups.values()].slice(0, 8);
+  return [...groups.values()];
 }
 
 function TeamLine({
@@ -160,10 +161,12 @@ function BetRow({
   market,
   visual,
   onOpen,
+  starred,
 }: {
   market: MarketOpportunity;
   visual: PlayerVisualData | null | undefined;
   onOpen: () => void;
+  starred: boolean;
 }) {
   const liveCurrent = market.model.components?.liveCurrentValue ?? null;
   const liveProjected = market.model.components?.liveProjectedFinal ?? null;
@@ -187,6 +190,7 @@ function BetRow({
           ) : null}
         </div>
         <div className="mt-1.5 truncate text-[13px] font-semibold">
+          {starred ? <Star className="mr-1.5 inline size-4 fill-current text-amber-500" aria-label="Projected Results pick" /> : null}
           <span className="mr-1.5 text-positive">{pickSide(market)}</span>
           {marketTitle(market)}
         </div>
@@ -231,19 +235,13 @@ export function GameBetsModal({
   game: LiveNflGame;
   onClose: () => void;
 }) {
-  const { opportunities, loading, refreshing, refresh } = useMarketData();
   const [selectedBet, setSelectedBet] = useState<MarketOpportunity | null>(null);
   const targetMatchup = matchupKey(game);
   const liveOnly = game.state === "in";
 
-  useEffect(() => {
-    if (!liveOnly) return;
-    void refresh();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, 10_000);
-    return () => window.clearInterval(timer);
-  }, [liveOnly, refresh]);
+  const board = useBoardMarkets(new URLSearchParams({ game: targetMatchup, status: liveOnly ? "live" : "pregame", ...(liveOnly ? { live: "1" } : {}) }).toString(), liveOnly);
+  const { opportunities, loading, refreshing } = board;
+  const { keys: resultsStarKeys, unavailable: starsUnavailable } = useResultsStars(!liveOnly);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -359,6 +357,8 @@ export function GameBetsModal({
           </div>
 
           <div className="scrollbar-subtle min-h-0 flex-1 overflow-y-auto">
+            {starsUnavailable ? <p className="px-4 py-2 text-xs text-warning">Results watchlist refresh delayed.</p> : null}
+            {board.error ? <p className="px-4 py-2 text-xs text-warning">{board.error}</p> : null}
             {loading && opportunities.length === 0 ? (
               <div className="space-y-0">
                 {[0, 1, 2, 3].map((value) => (
@@ -381,6 +381,7 @@ export function GameBetsModal({
                   key={`${market.platform}:${market.platformMarketId}:${market.platformOutcomeId ?? "yes"}`}
                   market={market}
                   visual={visuals[market.canonical?.subject ?? ""]}
+                  starred={resultsStarKeys.has(resultsPickKey({ platform: market.platform, platformMarketId: market.platformMarketId, platformOutcomeId: market.platformOutcomeId, side: market.recommendedSide }))}
                   onOpen={() => setSelectedBet(market)}
                 />
               ))
@@ -398,6 +399,7 @@ export function GameBetsModal({
             )}
           </div>
 
+          {board.hasMore ? <button type="button" disabled={refreshing} onClick={board.loadMore} className="border-t px-4 py-3 text-xs font-semibold disabled:opacity-50">Load 30 more</button> : null}
           <footer className="flex items-center justify-between gap-3 border-t px-4 py-3 sm:px-5">
             <span className="text-[10px] text-faint">
               {gameMarkets.length
