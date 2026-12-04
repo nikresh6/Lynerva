@@ -593,6 +593,9 @@ async function promoteRecordedShortlists() {
 async function lockEligibleScorecards() {
   const db = getDb();
   const now = new Date();
+  // Avoid scanning prediction history outside the actual five-minute lock window.
+  const due = await db.select({ kickoffAt: nflGames.kickoffAt }).from(nflGames).where(and(eq(nflGames.seasonType, "REG"), gte(nflGames.kickoffAt, new Date(now.getTime() - 5 * 60_000)), lte(nflGames.kickoffAt, new Date(now.getTime() + 5 * 60_000)))).limit(1);
+  if (!due.length) return;
 
   const alreadyLocked = await db
     .select({
@@ -940,7 +943,7 @@ export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
   try {
     const db = getDb();
     // A delayed worker must not make previously recorded stars disappear.
-    await promoteRecordedShortlists();
+    try { await promoteRecordedShortlists(); } catch (error) { console.error("Scorecard shortlist promotion failed; retaining historical cards", error); }
     const rows = await db
       .select({
         scorecardId: weeklyScorecardPicks.id,
