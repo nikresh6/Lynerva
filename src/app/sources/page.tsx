@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { unstable_cache } from "next/cache";
 import { SourceDashboard } from "@/components/source-dashboard";
 import { getProjectionSourcePerformance } from "@/lib/model/source-performance";
 
@@ -8,18 +9,16 @@ export const metadata: Metadata = {
     "See when every NFL projection source updated, how accurately it has performed by stat, and how that changes Huddlemark's model influence.",
 };
 
-// The production SQLite database lives on a Railway runtime volume. It is not
-// mounted during image builds, so this page must never be prerendered from the
-// build container or it will cache an empty source room.
+// Cache only aggregated performance, never the database connection or raw rows.
 export const dynamic = "force-dynamic";
-export const revalidate = 0;
+const cachedPerformance = unstable_cache(async (season: number) => ({ performance: await getProjectionSourcePerformance(season), generatedAt: new Date().toISOString() }), ["projection-source-summary-v2"], { revalidate: 120 });
 
 export default async function SourcesPage() {
   const now = new Date();
   const season = now.getUTCMonth() < 2
     ? now.getUTCFullYear() - 1
     : now.getUTCFullYear();
-  const performance = await getProjectionSourcePerformance(season);
+  const { performance, generatedAt } = await cachedPerformance(season);
 
   return (
     <SourceDashboard
@@ -29,7 +28,7 @@ export default async function SourcesPage() {
       modelRows={performance.modelRows ?? []}
       moneylineRows={performance.moneylineRows}
       sources={performance.sources}
-      generatedAt={new Date().toISOString()}
+      generatedAt={generatedAt}
     />
   );
 }
