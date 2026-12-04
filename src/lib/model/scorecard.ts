@@ -561,7 +561,7 @@ function bucketLabel(bucket: string | null) {
   return FIFTEEN_BUCKET_RULES.find((rule) => rule.id === bucket)?.label ?? "Pregame";
 }
 
-export // The public shortlist is persisted before stars are returned. After the cutoff,
+// The public shortlist is persisted before stars are returned. After the cutoff,
 // promotion only reads that pregame record, never today's mutable market quote.
 async function persistShortlistSnapshot(season: number, week: number, bucket: string, lockAt: Date, capturedAt: Date, picks: Array<{id:string;rank:number;bucketRank:number}>) {
   await getDb().execute(sql`
@@ -590,7 +590,8 @@ async function promoteRecordedShortlists() {
   `);
 }
 
-async function lockEligibleScorecards() {
+export async function lockEligibleScorecards() {
+  await promoteRecordedShortlists();
   const db = getDb();
   const now = new Date();
   // Avoid scanning prediction history outside the actual five-minute lock window.
@@ -1172,7 +1173,6 @@ export async function refreshWeeklyScorecards() {
   // Keep network settlement work out of the user's page-load path. The
   // long-running scheduler is authoritative; page visits also enqueue this
   // bounded self-heal after the response has already been sent.
-  await promoteRecordedShortlists();
   await lockEligibleScorecards();
   await settleLockedScorecardPredictions();
 }
