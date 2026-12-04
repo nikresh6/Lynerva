@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
 
 type PerformanceRow = {
