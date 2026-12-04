@@ -561,7 +561,36 @@ function bucketLabel(bucket: string | null) {
   return FIFTEEN_BUCKET_RULES.find((rule) => rule.id === bucket)?.label ?? "Pregame";
 }
 
-export async function lockEligibleScorecards() {
+export // The public shortlist is persisted before stars are returned. After the cutoff,
+// promotion only reads that pregame record, never today's mutable market quote.
+async function persistShortlistSnapshot(season: number, week: number, bucket: string, lockAt: Date, capturedAt: Date, picks: Array<{id:string;rank:number;bucketRank:number}>) {
+  await getDb().execute(sql`
+    INSERT INTO scorecard_shortlist_snapshots (season, week, bucket, captured_at, lock_at, picks)
+    SELECT ${season}, ${week}, ${bucket}, ${capturedAt.toISOString()}::timestamptz, ${lockAt.toISOString()}::timestamptz, ${JSON.stringify(picks)}::jsonb
+    WHERE now() < ${lockAt.toISOString()}::timestamptz
+    ON CONFLICT (season,week,bucket) DO UPDATE SET
+      captured_at=excluded.captured_at, lock_at=excluded.lock_at, picks=excluded.picks
+    WHERE scorecard_shortlist_snapshots.captured_at < excluded.captured_at
+      AND now() < scorecard_shortlist_snapshots.lock_at
+  `);
+}
+async function promoteRecordedShortlists() {
+  await getDb().execute(sql`
+    INSERT INTO weekly_scorecard_picks (id, season, week, rank, bucket, bucket_rank, prediction_id, locked_at)
+    SELECT concat('snapshot-',s.season,'-w',s.week,'-',s.bucket,'-',item->>'bucketRank'),
+      s.season,s.week,(item->>'rank')::int,s.bucket,(item->>'bucketRank')::int,
+      p.id,s.lock_at
+    FROM scorecard_shortlist_snapshots s
+    CROSS JOIN LATERAL jsonb_array_elements(s.picks) item
+    JOIN predictions p ON p.id=item->>'id'
+    WHERE s.lock_at <= now() AND s.captured_at < s.lock_at
+      AND p.predicted_at <= s.captured_at
+      AND NOT EXISTS (SELECT 1 FROM weekly_scorecard_picks w WHERE w.season=s.season AND w.week=s.week AND w.bucket=s.bucket)
+    ON CONFLICT DO NOTHING
+  `);
+}
+
+async function lockEligibleScorecards() {
   const db = getDb();
   const now = new Date();
 
@@ -737,7 +766,7 @@ const PREVIEW_LOOKBACK_MS = 4 * 24 * 60 * 60_000;
  * the same ranked candidate selection as the authoritative freeze.
  *
  * Stars appear on the main Picks board for predicted selections slated to
- * appear in the Results scorecard. No preview writes a frozen record.
+ * appear in the Results scorecard. Previews save a durable shortlist, not a frozen result.
  */
 export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
   const db = getDb();
@@ -842,6 +871,16 @@ export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
     if (now >= lockAt) continue; // Frozen buckets come from persisted locks.
 
     const top = selectScorecardBucketLeaders(scoped, gameByMatchup, rule, now);
+    // Persist the exact shortlist shown to the user, including a verified
+    // empty shortlist when actual candidate data exists for this bucket.
+    const hasBucketEvidence = scoped.some(candidate => {
+      const matchup = typeof candidate.features.matchup === "string" ? matchupKey(candidate.features.matchup) : "";
+      return gameByMatchup.get(matchup)?.bucket === rule.id;
+    });
+    if (hasBucketEvidence) {
+      await persistShortlistSnapshot(season, week, rule.id, lockAt, now,
+        top.map((candidate,index)=>({id:candidate.id,rank:rule.rankStart+index,bucketRank:index+1})));
+    }
     for (let index = 0; index < top.length; index += 1) {
       const candidate = top[index]!;
       const perspective = recommendedPredictionPerspective(candidate);
@@ -900,8 +939,11 @@ export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
 export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
   try {
     const db = getDb();
+    // A delayed worker must not make previously recorded stars disappear.
+    await promoteRecordedShortlists();
     const rows = await db
       .select({
+        scorecardId: weeklyScorecardPicks.id,
         rank: weeklyScorecardPicks.rank,
         bucket: weeklyScorecardPicks.bucket,
         bucketRank: weeklyScorecardPicks.bucketRank,
@@ -1002,7 +1044,9 @@ export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
             settledAt: row.settledAt?.toISOString() ?? null,
             result,
             profitOnTen,
-            trackingStatus: "locked",
+            trackingStatus: row.scorecardId.startsWith("replayed-") ? "reconstructed" : "locked",
+            reconstructed: row.scorecardId.startsWith("replayed-"),
+            recoverySource: row.scorecardId.startsWith("replayed-") ? "Deterministic replay of saved pregame predictions and unchanged pregame quotes; original lock was missed." : undefined,
           };
         });
 
@@ -1125,6 +1169,7 @@ export async function refreshWeeklyScorecards() {
   // Keep network settlement work out of the user's page-load path. The
   // long-running scheduler is authoritative; page visits also enqueue this
   // bounded self-heal after the response has already been sent.
+  await promoteRecordedShortlists();
   await lockEligibleScorecards();
   await settleLockedScorecardPredictions();
 }
