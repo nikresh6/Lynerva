@@ -104,8 +104,11 @@ const date = (v:string|null) => v ? new Date(v).toLocaleString() : "Not recorded
 function Metric({label,value}:{label:string;value:string}) {
   return <div className="rounded-xl border bg-background p-3"><p className="text-[10px] uppercase tracking-wide text-muted">{label}</p><p className="mt-1 text-lg font-semibold tabular">{value}</p></div>;
 }
-function Bar({value}:{value:number}) {
-  return <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted/15"><div className="h-full rounded-full bg-accent" style={{width: Math.max(0,Math.min(100,value*100))+"%"}} /></div>;
+function Bar({value,baseline}:{value:number;baseline:number|null}) {
+  return <div className="relative mt-1.5 h-1.5 w-full max-w-32 rounded-full bg-muted/15" aria-hidden="true">
+    <div className="h-full rounded-full bg-accent" style={{width:Math.max(0,Math.min(100,value*100))+"%"}}/>
+    {baseline!==null&&<span className="absolute top-[-2px] h-2.5 w-px bg-foreground/50" style={{left:Math.max(0,Math.min(100,baseline*100))+"%"}}/>}
+  </div>;
 }
 export function SourceDashboard({season,coverageWeek,rows,modelRows,moneylineRows,sources,generatedAt}:{season:number;coverageWeek:number|null;rows:PerformanceRow[];modelRows:ModelPerformanceRow[];moneylineRows:MoneylinePerformanceRow[];sources:SourceSummary[];generatedAt:string}) {
   const stats=useMemo(()=>[...Object.keys(LABELS).filter(s=>s!=="moneyline"),"moneyline"],[]);
@@ -137,17 +140,41 @@ export function SourceDashboard({season,coverageWeek,rows,modelRows,moneylineRow
       <div className="col-span-2 sm:col-span-1"><Metric label={moneyline?"Total graded forecasts":"Learning samples"} value={entries.reduce((n,e)=>n+e.samples,0).toLocaleString()}/></div>
     </section>
     <section className="overflow-hidden rounded-2xl border bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b p-4 sm:px-5"><div><h2 className="font-semibold">{LABELS[stat]} leaderboard</h2><p className="mt-1 text-xs text-muted">{moneyline?"Brier score":"Normalized robust error"}: lower is better. Weight is the model's influence for this statistic.</p></div><label className="flex items-center gap-2 text-xs text-muted">Sort by <select className="rounded-lg border bg-background px-2 py-1.5 text-foreground" value={sort} onChange={e=>setSort(e.target.value==="quality"?"quality":"weight")}><option value="weight">Weight</option><option value="quality">Accuracy</option></select></label></div>
-      <div className="hidden grid-cols-[1.45fr_1fr_0.85fr_0.65fr_20px] gap-4 border-b px-5 py-2 text-[10px] uppercase tracking-wide text-muted sm:grid"><span>Source</span><span>Model weight</span><span>Forecast error</span><span>Samples</span><span/></div>
-      {entries.map(({source,prop,ml,weight,quality,samples,learned})=>{
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b p-4 sm:px-5"><div><h2 className="font-semibold">{LABELS[stat]} leaderboard</h2><p className="mt-1 text-xs text-muted">{moneyline?"Brier score":"Normalized robust error"}: lower is better. Weight is the model's influence for this statistic. The thin marker shows the initial weight.</p></div><label className="flex items-center gap-2 text-xs text-muted">Sort by <select className="rounded-lg border bg-background px-2 py-1.5 text-foreground" value={sort} onChange={e=>setSort(e.target.value==="quality"?"quality":"weight")}><option value="weight">Weight</option><option value="quality">Accuracy</option></select></label></div>
+      <div className="hidden grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,.9fr)_minmax(0,.6fr)_24px] items-center gap-4 border-b bg-background/40 px-5 py-3 text-[10px] font-semibold uppercase tracking-wider text-muted sm:grid">
+        <span>Source</span><span>Model weight</span><span>Forecast error</span><span className="text-right">Samples</span><span aria-hidden="true"/>
+      </div>
+      {entries.map(({source,prop,ml,weight,quality,samples,learned},index)=>{
         const open=expanded===source.id;
+        const baseline=moneyline ? ml?.priorWeight??PRIORS[source.id]??null : prop?.baselineWeight??null;
+        const delta=weight!==null&&baseline!==null ? (weight-baseline)*100 : null;
+        const isBest=quality!==null&&best?.quality===quality;
         return <article key={source.id} className="border-b last:border-b-0">
-          <button type="button" aria-expanded={open} onClick={()=>setExpanded(open?null:source.id)} className="grid w-full grid-cols-[1fr_1fr_20px] items-center gap-x-3 gap-y-2 px-4 py-4 text-left transition-colors hover:bg-background/60 sm:grid-cols-[1.45fr_1fr_0.85fr_0.65fr_20px] sm:gap-4 sm:px-5">
-            <div className="flex min-w-0 items-center gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-xl border bg-background text-xs font-bold text-accent">{source.name.slice(0,2).toUpperCase()}</span><div className="min-w-0"><p className="truncate text-sm font-semibold">{source.name}</p><p className="mt-0.5 text-[10px] text-muted">{source.coverageCount>0?"Reporting":"No current coverage"}</p></div></div>
-            <div><p className="text-sm font-semibold tabular">{weight===null?"Unavailable":pct(weight)} <span className="text-[10px] font-normal text-muted">{learned?"":"prior"}</span></p>{weight!==null&&<Bar value={weight}/>}</div>
-            <div className="col-start-1 sm:col-start-auto"><p className={"text-sm font-semibold tabular "+(best?.source.id===source.id?"text-positive":"")}>{quality===null?"Not graded":moneyline?quality.toFixed(3):pct(quality)}</p><p className="text-[10px] text-muted">{best?.source.id===source.id?"Lowest error":moneyline?"Brier score":"Robust error"}</p></div>
-            <div className="col-start-2 text-xs text-muted sm:col-start-auto">{samples.toLocaleString()}<span className="sm:hidden"> samples</span></div>
-            <ChevronDown className={"col-start-3 row-start-1 size-4 text-muted transition-transform sm:col-start-auto "+(open?"rotate-180":"")}/>
+          <button type="button" aria-expanded={open} aria-label={source.name+" projection details"} onClick={()=>setExpanded(open?null:source.id)}
+            className={"grid w-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 px-4 py-3 text-left transition-colors hover:bg-background/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,.9fr)_minmax(0,.6fr)_24px] sm:gap-4 sm:px-5 "+(open?"bg-background/60":"")}>
+            <div className="col-span-2 col-start-1 row-start-1 flex min-w-0 items-center gap-2.5 sm:col-span-1 sm:col-start-1 sm:row-start-1">
+              <span className="hidden w-5 shrink-0 text-xs tabular text-muted sm:block">{String(index+1).padStart(2,"0")}</span>
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg border bg-background text-[10px] font-bold text-accent">{source.name.slice(0,2).toUpperCase()}</span>
+              <div className="min-w-0"><p className="truncate text-sm font-semibold">{source.name}</p><p className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted"><span className={"size-1.5 shrink-0 rounded-full "+(source.coverageCount>0?"bg-positive":"bg-muted/50")}/>{source.coverageCount>0?"Reporting":"No current coverage"}</p></div>
+            </div>
+            <div className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
+              <span className="mb-1 block text-[10px] text-muted sm:hidden">Weight</span>
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span className="text-sm font-semibold tabular">{weight===null?"N/A":pct(weight)}</span>
+                {!learned&&weight!==null?<span className="text-[10px] text-muted">prior</span>:delta!==null&&Math.abs(delta)>=.05?<span className={"text-[10px] tabular "+(delta>0?"text-positive":"text-muted")} title="Percentage-point change from initial weight">{delta>0?"+":""}{delta.toFixed(1)} pp</span>:null}
+              </div>
+              {weight!==null&&<Bar value={weight} baseline={baseline}/>}
+            </div>
+            <div className="col-start-2 row-start-2 min-w-0 sm:col-start-3 sm:row-start-1">
+              <span className="mb-1 block text-[10px] text-muted sm:hidden">Forecast error</span>
+              <p className={"text-sm font-semibold tabular "+(isBest?"text-positive":"")}>{quality===null?"N/A":moneyline?quality.toFixed(3):pct(quality)}</p>
+              <p className="mt-0.5 text-[10px] text-muted">{quality===null?"Not graded":isBest?"Lowest error":moneyline?"Brier score":"Robust error"}</p>
+            </div>
+            <div className="col-start-3 row-start-2 text-right sm:col-start-4 sm:row-start-1">
+              <span className="mb-1 block text-[10px] text-muted sm:hidden">Samples</span>
+              <p className="text-sm font-medium tabular text-muted">{samples.toLocaleString()}</p>
+            </div>
+            <ChevronDown aria-hidden="true" className={"col-start-3 row-start-1 size-4 justify-self-end text-muted transition-transform sm:col-start-5 sm:row-start-1 "+(open?"rotate-180":"")}/>
           </button>
           {open&&<div className="space-y-5 border-t bg-background/50 p-4 sm:p-5">
             <div className="flex flex-wrap items-start justify-between gap-3"><div className="max-w-xl"><p className="font-semibold">{source.name}</p><p className="mt-1 text-xs leading-5 text-muted">{source.note}</p><p className="mt-2 text-xs text-muted">{source.kind} · {source.access}</p></div><a href={source.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border bg-surface px-3 py-2 text-xs font-semibold">Visit source <ArrowUpRight className="size-3"/></a></div>
