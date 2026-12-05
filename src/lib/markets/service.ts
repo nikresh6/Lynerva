@@ -57,7 +57,7 @@ let refreshPromise: Promise<MarketsPayload> | null = null;
 
 // Cold Vercel workers read the same recent, non-empty PostgreSQL snapshot.
 const SHARED_SNAPSHOT_MAX_AGE_MS = 35 * 60_000;
-const SHARED_SNAPSHOT_READ_INTERVAL_MS = 30_000;
+const SHARED_SNAPSHOT_READ_INTERVAL_MS = 60_000;
 let lastSharedSnapshotReadAt = 0;
 let sharedSnapshotRead: Promise<void> | null = null;
 

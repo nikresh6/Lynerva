@@ -29,8 +29,9 @@ const pageCache = new Map<string, { body: string; etag: string }>();
 let pageCacheBytes = 0;
 const PAGE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 
-function cachedResponse(request: Request, page: {body: string; etag: string}) {
-  const headers = { "Cache-Control": "private, no-cache", ETag: page.etag, "Content-Type": "application/json" };
+function cachedResponse(request: Request, page: {body: string; etag: string}, stale: boolean, live: boolean) {
+  // Public board data contains no account or tracker records. Cache only healthy snapshots.
+  const headers = { "Cache-Control": stale ? "private, no-store" : live ? "public, max-age=10, s-maxage=15" : "public, max-age=20, s-maxage=45", ETag: page.etag, "Content-Type": "application/json" };
   return request.headers.get("if-none-match") === page.etag
     ? new Response(null, { status: 304, headers })
     : new Response(page.body, { headers });
@@ -195,6 +196,15 @@ export async function GET(request: Request) {
       }
     });
   }
+  // The scheduler calls the bare route and only needs health metadata. Do not
+  // expand every alternate line, score both sides or serialize the full board.
+  if (maintenanceRead) {
+    return Response.json({ fetchedAt: payload.fetchedAt, stale: payload.stale ?? false,
+      displayedCount: Math.min(30, payload.opportunities.length),
+      ratedCount: payload.opportunities.length,
+      providers: payload.providers.map(provider => ({ provider: provider.provider, fetchedAt: provider.fetchedAt, error: provider.error })),
+    }, { headers: { "Cache-Control": "no-store" } });
+  }
   const etag = `W/"markets-${payload.fetchedAt}"`;
 
   if (!board && request.headers.get("if-none-match") === etag) {
@@ -218,7 +228,7 @@ export async function GET(request: Request) {
     ? JSON.stringify([payload.fetchedAt, Boolean(payload.stale), [...params.entries()].sort(([a],[b]) => a.localeCompare(b))])
     : null;
   const hit = cacheKey ? pageCache.get(cacheKey) : undefined;
-  if (hit) return cachedResponse(request, hit);
+  if (hit) return cachedResponse(request, hit, Boolean(payload.stale), live);
 
   const filters = parseMarketFilters(Object.fromEntries(params));
   const scoped = board ? payload.opportunities.filter(market =>
@@ -300,7 +310,7 @@ export async function GET(request: Request) {
       pageCache.set(cacheKey, page);
       pageCacheBytes += bytes;
     }
-    return cachedResponse(request, page);
+    return cachedResponse(request, page, Boolean(payload.stale), live);
   }
   return Response.json(body, {
       headers: {

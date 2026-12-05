@@ -296,11 +296,11 @@ export function MarketDataProvider({
   // market payload arrives, without spawning overlapping polling loops.
   const scheduleRetry = () => {
     if (retryTimer.current !== null) return;
-    const delayMs = Math.min(15_000, 2_000 * 2 ** Math.min(3, retryAttempts.current));
+    const delayMs = Math.min(120_000, 15_000 * 2 ** Math.min(3, retryAttempts.current));
     retryAttempts.current += 1;
     retryTimer.current = window.setTimeout(() => {
       retryTimer.current = null;
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible" && routeNeedsMarkets(window.location.pathname)) void refresh();
     }, delayMs);
   };
 
@@ -398,7 +398,7 @@ export function MarketDataProvider({
       return;
     }
 
-    const intervalMs = pathname === "/live" ? 10_000 : 60_000;
+    const intervalMs = 180_000;
     const elapsed = Date.now() - lastSuccessfulRefreshAt.current;
 
     // Paint the last verified snapshot immediately so navigation never shows
@@ -420,7 +420,7 @@ export function MarketDataProvider({
     }
 
     const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible" && retryTimer.current === null) void refresh();
     }, intervalMs);
 
     const onVisibility = () => {
@@ -497,7 +497,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
       const timeout = window.setTimeout(() => controller.abort(), 12_000);
       try {
         const etag = boardEtags.get(key);
-        const response = await fetch("/api/markets?board=1&" + key, { cache: "no-store", signal: controller.signal,
+        const response = await fetch("/api/markets?board=1&" + key, { signal: controller.signal,
           headers: etag && boardCache.has(key) ? { "If-None-Match": etag } : {} });
         if (response.status === 304 && boardCache.has(key)) {
           if (!disposed) { setSnapshot({ key, data: boardCache.get(key)! }); setFailure(null); }
@@ -533,7 +533,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
     void load();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void load();
-    }, live ? 30_000 : 60_000);
+    }, live ? 30_000 : 120_000);
     return () => {
       disposed = true;
       requestRef.current?.abort();
@@ -568,7 +568,7 @@ export function useResultsStars(enabled = true) {
       controller = current;
       const timeout = window.setTimeout(() => current.abort(), 20_000);
       try {
-        const response = await fetch("/api/results/slated", { cache: "no-store", signal: current.signal });
+        const response = await fetch("/api/results/slated", { signal: current.signal });
         if (!response.ok) throw new Error("Results unavailable");
         const payload = await response.json() as { starred?: Array<{ key: string }> };
         if (!disposed) {
@@ -587,7 +587,7 @@ export function useResultsStars(enabled = true) {
       }
     };
     void load();
-    const interval = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 90_000);
+    const interval = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 180_000);
     return () => { disposed = true; controller?.abort(); window.clearInterval(interval); };
   }, [enabled]);
   return { keys, unavailable };

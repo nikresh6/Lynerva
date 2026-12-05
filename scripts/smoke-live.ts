@@ -64,7 +64,7 @@ async function main() {
 
   const apiStarted = Date.now();
   const [marketsResponse, liveResponse] = await Promise.all([
-    fetch(`${baseUrl}/api/markets`, { cache: "no-store" }),
+    fetch(`${baseUrl}/api/markets?full=1`, { cache: "no-store" }),
     fetch(`${baseUrl}/api/live-nfl`, { cache: "no-store" }),
   ]);
 
@@ -83,7 +83,7 @@ async function main() {
   let payload = (await marketsResponse.json()) as MarketsPayload;
   const livePayload = (await liveResponse.json()) as { games: LiveGame[] };
   const warmStarted = Date.now();
-  const warmResponse = await fetch(`${baseUrl}/api/markets`, {
+  const warmResponse = await fetch(`${baseUrl}/api/markets?full=1`, {
     cache: "no-store",
   });
   const warmApiElapsedMs = Date.now() - warmStarted;

@@ -21,63 +21,75 @@ function shortStatus(game: LiveNflGame) {
   }).format(start);
 }
 
+// Both the header and Live page use one browser-side scoreboard feed.
+let sharedGames: LiveNflGame[] = [];
+let sharedAt = 0;
+let sharedRequest: Promise<LiveNflGame[]> | null = null;
+
+function scoreboardInterval(games: LiveNflGame[]) {
+  if (games.some(game => game.state === "in")) return 15_000;
+  if (games.some(game => game.state === "pre" && Math.abs(Date.parse(game.startsAt) - Date.now()) < 5 * 60_000)) return 30_000;
+  return 120_000;
+}
+
+function readScoreboard() {
+  if (sharedAt && Date.now() - sharedAt < scoreboardInterval(sharedGames)) return Promise.resolve(sharedGames);
+  if (sharedRequest) return sharedRequest;
+  sharedRequest = (async () => {
+    const response = await fetch("/api/live-nfl", { signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error("Scoreboard unavailable");
+    const payload = await response.json() as { games: LiveNflGame[] };
+    sharedGames = payload.games;
+    sharedAt = Date.now();
+    return sharedGames;
+  })().finally(() => { sharedRequest = null; });
+  return sharedRequest;
+}
+
 export function useTickerGames() {
-  const [games, setGames] = useState<LiveNflGame[]>([]);
-  const enabled = true;
+  const [games, setGames] = useState<LiveNflGame[]>(() => sharedGames);
 
   useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
     let cancelled = false;
-
+    let pending = false;
+    let timer: number | undefined;
     const refresh = async () => {
-      if (document.visibilityState !== "visible") return;
+      if (cancelled || pending || document.visibilityState !== "visible") return;
+      window.clearTimeout(timer);
+      pending = true;
+      let delay = 120_000;
       try {
-        const response = await fetch("/api/live-nfl", { cache: "no-store" });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { games: LiveNflGame[] };
-        if (!cancelled) setGames(payload.games);
+        const next = await readScoreboard();
+        delay = scoreboardInterval(next);
+        if (!cancelled) setGames(next);
       } catch {
-        // Keep the last verified slate.
+        delay = 60_000;
+      } finally {
+        pending = false;
+        if (!cancelled && document.visibilityState === "visible") timer = window.setTimeout(refresh, delay);
       }
     };
-
-    void refresh();
-    const timer = window.setInterval(refresh, 5_000);
     const onVisibility = () => {
+      window.clearTimeout(timer);
       if (document.visibilityState === "visible") void refresh();
     };
+    void refresh();
     document.addEventListener("visibilitychange", onVisibility);
-
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [enabled]);
+  }, []);
 
   return useMemo(
-    () =>
-      enabled
-        ? games
-            .filter(
-              (game) => game.home.team !== "—" && game.away.team !== "—",
-            )
-            .toSorted((first, second) => {
-              const stateRank = (state: string) =>
-                state === "in" ? 0 : state === "pre" ? 1 : 2;
-              const rankDiff =
-                stateRank(first.state) - stateRank(second.state);
-              if (rankDiff !== 0) return rankDiff;
-              return (
-                new Date(first.startsAt).getTime() -
-                new Date(second.startsAt).getTime()
-              );
-            })
-        : [],
-    [enabled, games],
+    () => games.filter(game => game.home.team !== "—" && game.away.team !== "—")
+      .toSorted((first, second) => {
+        const rank = (state: string) => state === "in" ? 0 : state === "pre" ? 1 : 2;
+        return rank(first.state) - rank(second.state) ||
+          Date.parse(first.startsAt) - Date.parse(second.startsAt);
+      }),
+    [games],
   );
 }
 

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
 import type { LiveNflGame } from "@/lib/nfl/live";
 import { teamLogo } from "./subject-visual";
+import { useTickerGames } from "./score-ticker";
 
 function gameLabel(game: LiveNflGame) {
   if (game.state === "in") return game.status;
@@ -18,43 +19,12 @@ function gameLabel(game: LiveNflGame) {
 }
 
 export function LiveGameStrip({ games }: { games: LiveNflGame[] }) {
-  const [current, setCurrent] = useState(games);
-  const [clock, setClock] = useState(() => new Date());
+  const scoreboard = useTickerGames();
+  const current = scoreboard.length ? scoreboard : games;
   const router = useRouter();
 
-  useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const response = await fetch("/api/live-nfl", { cache: "no-store" });
-        if (!response.ok) return;
-        const payload = (await response.json()) as { games: LiveNflGame[] };
-        if (!cancelled) {
-          setCurrent(payload.games);
-          setClock(new Date());
-        }
-      } catch {
-        // Keep the last good scoreboard state.
-      }
-    };
-
-    void refresh();
-    const timer = window.setInterval(refresh, 10_000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, []);
-
   const visible = useMemo(() => {
-    const now = clock.getTime();
+    const now = Date.now();
     const live = current.filter((game) => game.state === "in");
     if (live.length) return live;
 
@@ -63,7 +33,7 @@ export function LiveGameStrip({ games }: { games: LiveNflGame[] }) {
       const start = new Date(game.startsAt).getTime();
       return Number.isFinite(start) && start >= now && start - now <= 12 * 60 * 60 * 1_000;
     });
-  }, [clock, current]);
+  }, [current]);
 
   if (!visible.length) return null;
 
