@@ -1,6 +1,7 @@
 import "server-only";
 
 import { sql } from "drizzle-orm";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { getDb } from "@/db";
 import { acquireJobLease } from "@/lib/background/job-lease";
 
@@ -57,7 +58,29 @@ let refreshPromise: Promise<MarketsPayload> | null = null;
 
 // Cold Vercel workers read the same recent, non-empty PostgreSQL snapshot.
 const SHARED_SNAPSHOT_MAX_AGE_MS = 35 * 60_000;
-const SHARED_SNAPSHOT_READ_INTERVAL_MS = 60_000;
+const SHARED_SNAPSHOT_READ_INTERVAL_MS = 120_000;
+const SHARED_SNAPSHOT_MAX_DECODE_BYTES = 128 * 1024 * 1024;
+
+// PostgreSQL JSONB/TOAST compression is at rest only. Compress the actual
+// database wire payload as well, preserving the complete market feed.
+function encodeSharedMarketSnapshot(payload: MarketsPayload) {
+  const json = JSON.stringify(payload);
+  const compressed = gzipSync(json, { level: 6 });
+  const envelope = JSON.stringify({ encoding: "gzip-base64-v1", data: compressed.toString("base64") });
+  console.info("[markets-cache] snapshot bytes", JSON.stringify({ raw: Buffer.byteLength(json), wire: Buffer.byteLength(envelope) }));
+  return envelope;
+}
+
+function decodeSharedMarketSnapshot(value: unknown): MarketsPayload | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.encoding === "gzip-base64-v1") {
+    if (typeof record.data !== "string") return undefined;
+    return JSON.parse(gunzipSync(Buffer.from(record.data, "base64"), { maxOutputLength: SHARED_SNAPSHOT_MAX_DECODE_BYTES }).toString("utf8")) as MarketsPayload;
+  }
+  // Read pre-deployment snapshots without dropping the current slate.
+  return value as MarketsPayload;
+}
 let lastSharedSnapshotReadAt = 0;
 let sharedSnapshotRead: Promise<void> | null = null;
 
@@ -75,11 +98,21 @@ async function restoreSharedMarketSnapshot(): Promise<void> {
       const record = rows[0] as Record<string, unknown> | undefined;
       const timestamp = record?.stored_at;
       const storedAt = timestamp instanceof Date ? timestamp.getTime() : Date.parse(String(timestamp ?? ""));
-      const payload = record?.payload as MarketsPayload | undefined;
+      const payload = decodeSharedMarketSnapshot(record?.payload);
       if (!payload || !Array.isArray(payload.opportunities) || !payload.opportunities.length ||
           !Number.isFinite(storedAt) || storedAt > Date.now() + 60_000 ||
           Date.now() - storedAt > SHARED_SNAPSHOT_MAX_AGE_MS) return;
       if (!warmSnapshot || storedAt > warmSnapshot.storedAt) warmSnapshot = { payload, storedAt };
+      // Upgrade legacy cache without changing its freshness or overwriting
+      // a concurrently published newer snapshot.
+      const raw = record?.payload as Record<string, unknown> | undefined;
+      if (raw && Array.isArray(raw.opportunities)) {
+        await getDb().execute(sql`
+          UPDATE market_feed_cache SET payload = ${encodeSharedMarketSnapshot(payload)}::jsonb
+          WHERE id = 'global' AND date_trunc('milliseconds', stored_at) = ${new Date(storedAt).toISOString()}::timestamptz
+            AND payload ? 'opportunities'
+        `);
+      }
     } catch (error) {
       console.warn("[markets-cache] read failed", error);
     }
@@ -91,7 +124,7 @@ async function persistSharedMarketSnapshot(payload: MarketsPayload): Promise<voi
   if (!payload.opportunities.length) return;
   await getDb().execute(sql`
     INSERT INTO market_feed_cache (id, payload, stored_at)
-    VALUES ('global', ${JSON.stringify(payload)}::jsonb, now())
+    VALUES ('global', ${encodeSharedMarketSnapshot(payload)}::jsonb, now())
     ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, stored_at = excluded.stored_at
   `);
 }
@@ -852,7 +885,7 @@ async function refreshSnapshot(): Promise<MarketsPayload> {
 }
 
 export async function getMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<MarketsPayload> {
-  // A timestamp predicate keeps unchanged 23 MB snapshots out of the worker.
+  // A timestamp predicate keeps unchanged compressed snapshots out of the worker.
   // Poll the lightweight index even while the previous snapshot is usable.
   await restoreSharedMarketSnapshot();
   if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
