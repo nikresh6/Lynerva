@@ -2,7 +2,7 @@ import { after } from "next/server";
 import { createHash } from "node:crypto";
 import { acquireJobLease } from "@/lib/background/job-lease";
 import { persistMarkets } from "@/lib/markets/persist";
-import { getMarketOpportunities, getFreshMarketOpportunities } from "@/lib/markets/service";
+import { getMarketOpportunities, getFreshMarketOpportunities, getMarketSnapshotSummary } from "@/lib/markets/service";
 import { currentNflSeason, refreshNflHistoryIfDue } from "@/lib/nfl/nflverse";
 import { isPricedOpportunity } from "@/lib/markets/eligibility";
 import {
@@ -150,13 +150,17 @@ export async function GET(request: Request) {
   const limit = Math.min(300, Math.max(30, Number(params.get("limit")) || 30));
   // Pregame pages can rely on the five-minute background model refresh. Live
   // pages keep a much tighter refresh budget for score and pace context.
-  const payload = await getMarketOpportunities(live ? 5 * 60_000 : 10 * 60_000);
-  const ageMs = Date.now() - Date.parse(payload.fetchedAt);
-  // Scheduled bare requests are the normal maintenance driver. Interactive
-  // reads only rescue an empty or substantially overdue feed.
+  const maxAgeMs = live ? 5 * 60_000 : 10 * 60_000;
+  // Scheduled bare requests use only a small summary. Interactive reads still
+  // load the full feed to preserve filtering, sorting, and market detail.
   const maintenanceRead = !board && params.get("full") !== "1";
-  const needsRescue = !payload.opportunities.length || (payload.stale && ageMs > 15 * 60_000);
-  if ((maintenanceRead ? payload.stale || !payload.opportunities.length : needsRescue) &&
+  const summary = maintenanceRead ? await getMarketSnapshotSummary(maxAgeMs) : null;
+  const payload = maintenanceRead ? null : await getMarketOpportunities(maxAgeMs);
+  const ageMs = Date.now() - Date.parse(summary?.fetchedAt ?? payload!.fetchedAt);
+  const stale = summary?.stale ?? Boolean(payload?.stale);
+  const ratedCount = summary?.ratedCount ?? payload!.opportunities.length;
+  const needsRescue = !ratedCount || (stale && ageMs > 15 * 60_000);
+  if ((maintenanceRead ? stale || !ratedCount : needsRescue) &&
       Date.now() - lastMaintenanceQueuedAt > 60_000) {
     lastMaintenanceQueuedAt = Date.now();
     // Next after() keeps the invocation alive after sending the quick response.
@@ -170,13 +174,19 @@ export async function GET(request: Request) {
   }
   // Persist the actual recent pregame snapshot separately from the read response.
   // The public warmer replaced the old scheduler but was not recording predictions.
-  if ((maintenanceRead || needsRescue) && !payload.stale && payload.opportunities.length && Date.now() - lastPredictionQueuedAt > 60_000) {
+  if ((maintenanceRead || needsRescue) && !stale && ratedCount && Date.now() - lastPredictionQueuedAt > 60_000) {
     lastPredictionQueuedAt = Date.now();
     after(async () => {
       const lease = await acquireJobLease("market-predictions", 600);
       if (!lease) return;
       try {
-        const pregame = payload.opportunities.filter(market => !market.isLive &&
+        // Acquire the persistent lease before downloading any market data.
+        const snapshot = payload ?? await getMarketOpportunities(maxAgeMs);
+        if (snapshot.stale || !snapshot.opportunities.length) {
+          await lease.retryAfter(120);
+          return;
+        }
+        const pregame = snapshot.opportunities.filter(market => !market.isLive &&
           market.canonical && market.model.probabilityBps !== null && market.executablePriceBps !== null);
         const sorted = pregame.toSorted((a,b) => (b.lynervaScore ?? -1) - (a.lynervaScore ?? -1));
         // Reserve coverage for every upcoming game rather than letting Sunday drown out TNF.
@@ -189,7 +199,7 @@ export async function GET(request: Request) {
           counts.set(key, count + 1);
           return true;
         }).slice(0, 160);
-        await persistMarkets({ ...payload, opportunities: keep }, { snapshotOnly: true });
+        await persistMarkets({ ...snapshot, opportunities: keep }, { snapshotOnly: true });
       } catch (error) {
         await lease.retryAfter(120).catch(() => undefined);
         console.error("[market-prediction-persistence] failed", error);
@@ -198,13 +208,11 @@ export async function GET(request: Request) {
   }
   // The scheduler calls the bare route and only needs health metadata. Do not
   // expand every alternate line, score both sides or serialize the full board.
-  if (maintenanceRead) {
-    return Response.json({ fetchedAt: payload.fetchedAt, stale: payload.stale ?? false,
-      displayedCount: Math.min(30, payload.opportunities.length),
-      ratedCount: payload.opportunities.length,
-      providers: payload.providers.map(provider => ({ provider: provider.provider, fetchedAt: provider.fetchedAt, error: provider.error })),
-    }, { headers: { "Cache-Control": "no-store" } });
+  if (summary) {
+    return Response.json({ ...summary, displayedCount: Math.min(30, summary.ratedCount) },
+      { headers: { "Cache-Control": "no-store" } });
   }
+  if (!payload) return Response.json({ error: "Market snapshot unavailable" }, { status: 503 });
   const etag = `W/"markets-${payload.fetchedAt}"`;
 
   if (!board && request.headers.get("if-none-match") === etag) {
