@@ -61,12 +61,20 @@ const SHARED_SNAPSHOT_MAX_AGE_MS = 35 * 60_000;
 const SHARED_SNAPSHOT_READ_INTERVAL_MS = 120_000;
 const SHARED_SNAPSHOT_MAX_DECODE_BYTES = 128 * 1024 * 1024;
 
+function summarizeMarketSnapshot(payload: MarketsPayload) {
+  return {
+    fetchedAt: payload.fetchedAt,
+    ratedCount: payload.opportunities.length,
+    providers: payload.providers.map(({ provider, fetchedAt, error }) => ({ provider, fetchedAt, error })),
+  };
+}
+
 // PostgreSQL JSONB/TOAST compression is at rest only. Compress the actual
 // database wire payload as well, preserving the complete market feed.
 function encodeSharedMarketSnapshot(payload: MarketsPayload) {
   const json = JSON.stringify(payload);
   const compressed = gzipSync(json, { level: 6 });
-  const envelope = JSON.stringify({ encoding: "gzip-base64-v1", data: compressed.toString("base64") });
+  const envelope = JSON.stringify({ encoding: "gzip-base64-v1", data: compressed.toString("base64"), summary: summarizeMarketSnapshot(payload) });
   console.info("[markets-cache] snapshot bytes", JSON.stringify({ raw: Buffer.byteLength(json), wire: Buffer.byteLength(envelope) }));
   return envelope;
 }
@@ -106,11 +114,11 @@ async function restoreSharedMarketSnapshot(): Promise<void> {
       // Upgrade legacy cache without changing its freshness or overwriting
       // a concurrently published newer snapshot.
       const raw = record?.payload as Record<string, unknown> | undefined;
-      if (raw && Array.isArray(raw.opportunities)) {
+      if (raw && !raw.summary) {
         await getDb().execute(sql`
           UPDATE market_feed_cache SET payload = ${encodeSharedMarketSnapshot(payload)}::jsonb
           WHERE id = 'global' AND date_trunc('milliseconds', stored_at) = ${new Date(storedAt).toISOString()}::timestamptz
-            AND payload ? 'opportunities'
+            AND NOT (payload ? 'summary')
         `);
       }
     } catch (error) {
@@ -893,6 +901,32 @@ export async function getMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<Ma
   }
   // Never serve an expired slate or start expensive computation on a read.
   return emptySnapshot();
+}
+
+// The public scheduler only needs a few fields to decide if maintenance is due.
+// Do not transfer the full market snapshot for a heartbeat.
+export async function getMarketSnapshotSummary(maxAgeMs = 10 * 60_000) {
+  try {
+    const rows = await getDb().execute(sql`
+      SELECT payload->'summary' AS summary, stored_at
+      FROM market_feed_cache WHERE id = 'global'
+        AND stored_at >= now() - interval '35 minutes'
+    `);
+    const row = rows[0] as Record<string, unknown> | undefined;
+    if (!row) return { ...summarizeMarketSnapshot(emptySnapshot()), stale: true };
+    const storedAt = row.stored_at instanceof Date ? row.stored_at.getTime() : Date.parse(String(row.stored_at ?? ''));
+    const summary = row.summary as ReturnType<typeof summarizeMarketSnapshot> | undefined;
+    if (summary && Number.isFinite(storedAt) && storedAt <= Date.now() + 60_000 &&
+        typeof summary.fetchedAt === 'string' && typeof summary.ratedCount === 'number' && Array.isArray(summary.providers)) {
+      return { ...summary, stale: Date.now() - storedAt >= maxAgeMs };
+    }
+    // Compatibility with old snapshots; the normal restore path upgrades them.
+    const payload = await getMarketOpportunities(maxAgeMs);
+    return { ...summarizeMarketSnapshot(payload), stale: Boolean(payload.stale) };
+  } catch (error) {
+    console.warn('[markets-cache] summary read failed', error);
+    return { ...summarizeMarketSnapshot(emptySnapshot()), stale: true };
+  }
 }
 
 export async function getFreshMarketOpportunities() {
