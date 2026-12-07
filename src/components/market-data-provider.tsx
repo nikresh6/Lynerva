@@ -555,7 +555,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
 }
 
 type ResultsStar = { key: string; lockAt: string };
-type VerifiedStars = { at: number; items: ResultsStar[] };
+type VerifiedStars = { at: number; items: ResultsStar[]; stale: boolean };
 let verifiedStars: VerifiedStars | null = null;
 let starsRequest: Promise<VerifiedStars> | null = null;
 const STAR_RETENTION_MS = 15 * 60_000;
@@ -571,12 +571,12 @@ async function fetchVerifiedStars() {
   starsRequest = (async () => {
     const response = await fetch("/api/results/slated", { signal: AbortSignal.timeout(12_000) });
     if (!response.ok) throw new Error("Results unavailable");
-    const body = await response.json() as { starred?: ResultsStar[] };
+    const body = await response.json() as { starred?: ResultsStar[]; stale?: boolean };
     if (!Array.isArray(body.starred) || body.starred.some(item =>
       typeof item.key !== "string" || !Number.isFinite(Date.parse(item.lockAt)))) {
       throw new Error("Invalid shortlist");
     }
-    verifiedStars = { at: Date.now(), items: body.starred };
+    verifiedStars = { at: Date.now(), items: body.starred, stale: Boolean(body.stale) };
     return verifiedStars;
   })().finally(() => { starsRequest = null; });
   return starsRequest;
@@ -598,8 +598,8 @@ export function useResultsStars(enabled = true) {
       if (disposed || loading || document.visibilityState !== "visible" || Date.now() < nextAttempt) return;
       loading = true;
       try {
-        await fetchVerifiedStars();
-        if (!disposed) { update(); setUnavailable(false); }
+        const snapshot = await fetchVerifiedStars();
+        if (!disposed) { update(); setUnavailable(snapshot.stale); }
         nextAttempt = Date.now() + 60_000;
       } catch {
         if (!disposed) { update(); setUnavailable(true); }
