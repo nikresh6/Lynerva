@@ -456,6 +456,7 @@ const FAMILY_LABELS: Record<string, string> = {
   passing_yards: "passing yards",
   passing_touchdowns: "passing TDs",
   passing_interceptions: "interceptions",
+  fantasy_points: "fantasy points",
   rushing_yards: "rushing yards",
   rushing_touchdowns: "rushing TDs",
   receiving_yards: "receiving yards",

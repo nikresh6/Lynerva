@@ -48,6 +48,7 @@ function marketTitle(market: MarketOpportunity) {
   if (!canonical) return market.marketTitle;
 
   const labels: Record<string, string> = {
+    fantasy_points: "fantasy points (PPR)",
     passing_yards: "passing yards",
     passing_touchdowns: "passing TDs",
     passing_interceptions: "interceptions",

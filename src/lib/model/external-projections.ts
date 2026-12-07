@@ -4,6 +4,7 @@ import "server-only";
 
 import type { CanonicalMarket } from "@/lib/markets/types";
 import { getLearnedSourceWeights } from "./source-learning";
+import { projectSleeperPpr, type FantasyProjectionStats } from "./fantasy-points";
 import {
   ACTIVE_PROJECTION_SOURCES,
   type ActiveProjectionSource,
@@ -35,8 +36,7 @@ export interface ProjectionPoint {
   lastChangedAt?: string | null;
 }
 
-interface ProjectionStats {
-  position?: "QB" | "RB" | "WR" | "TE";
+interface ProjectionStats extends FantasyProjectionStats {
   passingYards?: number;
   passingTouchdowns?: number;
   passingInterceptions?: number;
@@ -303,6 +303,7 @@ function sourceValue(
   family: CanonicalMarket["family"],
 ) {
   if (!stats) return null;
+  if (family === "fantasy_points") return projectSleeperPpr(stats);
   if (family === "passing_yards") return stats.passingYards ?? null;
   if (family === "passing_touchdowns") return stats.passingTouchdowns ?? null;
   if (family === "passing_interceptions") return stats.passingInterceptions ?? null;
@@ -642,9 +643,19 @@ function loadEspn(season: number, week: number) {
         2: "RB",
         3: "WR",
         4: "TE",
-      } as const)[player.defaultPositionId as 1 | 2 | 3 | 4];
+        5: "K",
+      } as const)[player.defaultPositionId as 1 | 2 | 3 | 4 | 5];
       mergeStats(map, player.fullName, {
         position: espnPosition,
+        fumblesLost: toNumber(stats["72"]) ?? undefined,
+        twoPointConversions: (toNumber(stats["19"]) ?? 0) + (toNumber(stats["26"]) ?? 0) + (toNumber(stats["44"]) ?? 0),
+        specialTeamsTouchdowns: (toNumber(stats["101"]) ?? 0) + (toNumber(stats["102"]) ?? 0) + (toNumber(stats["103"]) ?? 0),
+        fieldGoalsUnder40: toNumber(stats["80"]) ?? undefined,
+        fieldGoals40To49: toNumber(stats["77"]) ?? undefined,
+        fieldGoals50Plus: toNumber(stats["74"]) ?? undefined,
+        fieldGoalsMissed: toNumber(stats["85"]) ?? undefined,
+        extraPointsMade: toNumber(stats["86"]) ?? undefined,
+        extraPointsMissed: toNumber(stats["88"]) ?? undefined,
         passingYards: toNumber(stats["3"]) ?? undefined,
         passingTouchdowns: toNumber(stats["4"]) ?? undefined,
         passingInterceptions: toNumber(stats["20"]) ?? undefined,
@@ -993,7 +1004,7 @@ function loadSleeper(season: number, week: number) {
     const map: ProjectionMap = new Map();
 
     await Promise.all(
-      ["QB", "RB", "WR", "TE"].map(async (position) => {
+      ["QB", "RB", "WR", "TE", "K"].map(async (position) => {
         try {
           const payload = (await fetchJson(
             `sleeper:${season}:${week}:${position}`,
@@ -1042,7 +1053,9 @@ function loadSleeper(season: number, week: number) {
                 | "QB"
                 | "RB"
                 | "WR"
-                | "TE",
+                | "TE"
+                | "K",
+              fantasyPpr: toNumber(row.stats.pts_ppr) ?? undefined,
               passingYards: toNumber(row.stats.pass_yd) ?? undefined,
               passingTouchdowns: toNumber(row.stats.pass_td) ?? undefined,
               passingInterceptions: toNumber(row.stats.pass_int) ?? undefined,
@@ -1591,11 +1604,11 @@ async function sourceProjection(
   // silently map Brian Robinson Jr. to Bijan Robinson.
   const found = resolveProjectionPlayer([...map.entries()], market.subject);
   let fallback = found ?? undefined;
-  if (!fallback && source === "fantasypros") {
+  if (!fallback && source === "fantasypros" && market.family !== "fantasy_points") {
     fallback = (await fantasyProsMarketStats(market, week)) ?? undefined;
   }
   const value = sourceValue(fallback, market.family);
-  if ((value === null || !Number.isFinite(value) || value < 0) && source === "numberfire") {
+  if ((value === null || !Number.isFinite(value) || value < 0) && source === "numberfire" && market.family !== "fantasy_points") {
     const point = await numberFireMarketProjection(market);
     if (!point) return null;
     return observeProjectionPoint({
@@ -1607,7 +1620,7 @@ async function sourceProjection(
       value: point.value,
     });
   }
-  if (value === null || !Number.isFinite(value) || value < 0) return null;
+  if (value === null || !Number.isFinite(value) || (value < 0 && market.family !== "fantasy_points")) return null;
 
   return observeProjectionPoint({
     source,
@@ -1616,7 +1629,7 @@ async function sourceProjection(
     season,
     week,
     value,
-    position: fallback?.position,
+    position: fallback?.position === "K" ? undefined : fallback?.position,
   });
 }
 
@@ -1624,6 +1637,7 @@ function plausibleProjection(
   family: CanonicalMarket["family"],
   value: number,
 ) {
+  if (family === "fantasy_points") return Number.isFinite(value) && value >= -15 && value <= 90;
   if (!Number.isFinite(value) || value < 0) return false;
   if (family === "passing_yards") return value <= 600;
   if (family === "passing_touchdowns") return value <= 6;
@@ -1661,7 +1675,7 @@ async function buildConsensus(
   season: number,
   week: number,
 ) {
-  const sources: readonly ActiveProjectionSource[] = ACTIVE_PROJECTION_SOURCES;
+  const sources: readonly ActiveProjectionSource[] = market.family === "fantasy_points" ? ["sleeper", "espn", "fantasypros", "cbs", "rotoballer"] : ACTIVE_PROJECTION_SOURCES;
   const [settled, learned] = await Promise.all([
     Promise.allSettled(
       sources.map((source) => sourceProjection(source, market, season, week)),

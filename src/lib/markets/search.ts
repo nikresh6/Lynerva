@@ -11,6 +11,7 @@ import type {
 
 const FAMILY_LABELS: Partial<Record<MarketFamily, string>> = {
   moneyline: "moneyline",
+  fantasy_points: "fantasy points",
   passing_yards: "passing yards",
   passing_touchdowns: "passing touchdowns",
   passing_interceptions: "interceptions",
@@ -51,6 +52,10 @@ const FAMILY_PHRASES: Array<{
   families: MarketFamily[];
   patterns: RegExp[];
 }> = [
+  {
+    families: ["fantasy_points"],
+    patterns: [/\bfantasy (?:points?|pts?|score)\b/, /\bppr\b/, /\bfpts\b/],
+  },
   {
     families: ["longest_reception"],
     patterns: [

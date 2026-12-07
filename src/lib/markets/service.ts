@@ -469,7 +469,7 @@ async function computeMarketOpportunities(
       // Game-winner contracts are first-class Lynerva markets. Spreads and
       // totals stay intentionally excluded so the game-market surface remains
       // a clean two-outcome moneyline board.
-      if (["spread", "game_total"].includes(canonical.family)) {
+      if (["spread", "game_total", "moneyline", "passing_interceptions"].includes(canonical.family)) {
         continue;
       }
 
@@ -726,7 +726,8 @@ async function computeMarketOpportunities(
 
       const injuryPlayBps =
         !live ? model.components?.injuryPlayProbabilityBps ?? null : null;
-      const currentFairYesBps =
+      const fantasyDnp = item.canonical.family === "fantasy_points";
+      const currentFairYesBps = fantasyDnp ? 0 :
         market.yesBidBps !== null && market.yesAskBps !== null
           ? Math.round((market.yesBidBps + market.yesAskBps) / 2)
           : market.lastPriceBps ??
@@ -746,7 +747,9 @@ async function computeMarketOpportunities(
               probabilityBps: dnpAdjustedProbabilityBps,
               factors: [
                 ...model.factors,
-                currentFairYesBps !== null
+                fantasyDnp
+                  ? "Kalshi fantasy-point DNP: zero points, so a positive over line resolves No."
+                  : currentFairYesBps !== null
                   ? "Kalshi DNP branch: estimated at current fair value " +
                     (currentFairYesBps / 100).toFixed(1) +
                     "%. A true DNP is not modeled as an automatic binary loss; availability risk instead reduces the portion of the edge that depends on actual player statistics."
@@ -897,7 +900,7 @@ export async function getMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<Ma
   // Poll the lightweight index even while the previous snapshot is usable.
   await restoreSharedMarketSnapshot();
   if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
-    return { ...warmSnapshot.payload, stale: Date.now() - warmSnapshot.storedAt >= maxAgeMs };
+    return { ...warmSnapshot.payload, opportunities: warmSnapshot.payload.opportunities.filter(market => market.canonical?.family !== "moneyline" && market.canonical?.family !== "passing_interceptions"), stale: Date.now() - warmSnapshot.storedAt >= maxAgeMs };
   }
   // Never serve an expired slate or start expensive computation on a read.
   return emptySnapshot();

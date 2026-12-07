@@ -148,6 +148,9 @@ function fallbackPrior(
 ) {
   const expected = Math.max(0, projection);
 
+  // Conservative initial prior, not a historically fitted fantasy variance.
+  if (family === "fantasy_points") return clamp(4 + expected * 0.40, 5, 15);
+
   if (family === "passing_yards") {
     return clamp(28 + expected * 0.18, 42, 92);
   }
