@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { FANTASY_POINT_SOURCES, projectSleeperPpr } from "@/lib/model/fantasy-points";
 
 type PerformanceRow = {
   source: string;
@@ -96,7 +97,7 @@ type SourceSummary = {
 };
 
 
-const LABELS: Record<string,string> = {passing_yards:"Passing yards",passing_touchdowns:"Passing TDs",passing_interceptions:"Interceptions",rushing_yards:"Rushing yards",rushing_touchdowns:"Rushing TDs",receiving_yards:"Receiving yards",receiving_touchdowns:"Receiving TDs",receptions:"Receptions",touchdowns:"Anytime TD",moneyline:"Moneyline"};
+const LABELS: Record<string,string> = {fantasy_points:"Fantasy points (PPR)",passing_yards:"Passing yards",passing_touchdowns:"Passing TDs",passing_interceptions:"Interceptions (component / history)",rushing_yards:"Rushing yards",rushing_touchdowns:"Rushing TDs",receiving_yards:"Receiving yards",receiving_touchdowns:"Receiving TDs",receptions:"Receptions",touchdowns:"Anytime TD",moneyline:"Moneyline (archived)"};
 const PRIORS: Record<string,number> = {nflverse_current_season_scoring:.5,nflverse_current_season_record:.15,espn_fpi:.35};
 const pct = (v: number) => (v*100).toFixed(1)+"%";
 const num = (v:number) => Number.isFinite(v) ? v.toFixed(2) : "N/A";
@@ -111,8 +112,9 @@ function Bar({value,baseline}:{value:number;baseline:number|null}) {
   </div>;
 }
 export function SourceDashboard({season,coverageWeek,rows,modelRows,moneylineRows,sources,generatedAt}:{season:number;coverageWeek:number|null;rows:PerformanceRow[];modelRows:ModelPerformanceRow[];moneylineRows:MoneylinePerformanceRow[];sources:SourceSummary[];generatedAt:string}) {
-  const stats=useMemo(()=>[...Object.keys(LABELS).filter(s=>s!=="moneyline"),"moneyline"],[]);
-  const [stat,setStat]=useState("passing_yards");
+  const [showArchive,setShowArchive]=useState(false);
+  const stats=useMemo(()=>Object.keys(LABELS).filter(s=>showArchive || (s!=="moneyline" && s!=="passing_interceptions")),[showArchive]);
+  const [stat,setStat]=useState("fantasy_points");
   const [expanded,setExpanded]=useState<string|null>(null);
   const [sort,setSort]=useState<"weight"|"quality">("weight");
   const moneyline=stat==="moneyline";
@@ -133,7 +135,9 @@ export function SourceDashboard({season,coverageWeek,rows,modelRows,moneylineRow
     </header>
     <section className="rounded-2xl border bg-surface p-3 sm:p-4">
       <div className="flex flex-wrap gap-1.5" aria-label="Statistic">{stats.map(s=><button key={s} type="button" aria-pressed={stat===s} onClick={()=>{setStat(s);setExpanded(null)}} className={"rounded-lg px-3 py-2 text-xs font-medium transition-colors "+(s===stat?"bg-accent/15 text-accent":"text-muted hover:bg-background hover:text-foreground")}>{LABELS[s]}</button>)}</div>
+      <button type="button" className="mt-3 text-xs text-muted underline underline-offset-4 hover:text-foreground" onClick={()=>{if(showArchive && (stat==="moneyline" || stat==="passing_interceptions")){setStat("fantasy_points");setExpanded(null)}setShowArchive(!showArchive)}}>{showArchive?"Hide historical categories":"Show historical categories"}</button>
     </section>
+    {stat==="fantasy_points" ? <FantasySources sources={sources}/> : <>
     <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
       <Metric label="Sources" value={String(entries.length)}/>
       <Metric label="Best measured source" value={best?.source.name??"No grades yet"}/>
@@ -195,5 +199,52 @@ export function SourceDashboard({season,coverageWeek,rows,modelRows,moneylineRow
       {!entries.length&&<p className="p-5 text-sm text-muted">No sources available for this statistic.</p>}
     </section>
     {!moneyline&&model&&model.sampleSize>0&&<section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-surface p-4"><div><p className="text-sm font-semibold">Huddlemark composite</p><p className="text-xs text-muted">Model output, not an individual source</p></div><div className="text-right"><p className="text-sm font-semibold">{model.normalizedRobustError===null?"Unavailable":pct(model.normalizedRobustError)}</p><p className="text-xs text-muted">{model.sampleSize.toLocaleString()} grades</p></div></section>}
+    </>}
   </main>;
+}
+
+// This view intentionally has no fabricated source grades or current coverage.
+// The fantasy pipeline does not yet persist settlement-compatible source grades.
+const FANTASY_METHODS: Record<(typeof FANTASY_POINT_SOURCES)[number], {mode:string;detail:string}> = {
+  sleeper:{mode:"Native full PPR",detail:"Reads the weekly pts_ppr projection directly for the requested game and position, including kickers when available."},
+  espn:{mode:"Reconstructed",detail:"Converts the requested week's individual passing, rushing and receiving projections to Sleeper scoring, not ESPN's displayed fantasy total. Uses additional scoring fields when available."},
+  fantasypros:{mode:"Reconstructed",detail:"Converts weekly consensus position-specific stat tables. Missing core workload statistics disqualify a projection."},
+  cbs:{mode:"Reconstructed",detail:"Converts position-specific weekly projections, including tables published in non-PPR format, into full-PPR points."},
+  rotoballer:{mode:"Reconstructed",detail:"Converts weekly passing, rushing and receiving stat projections from the matching season and week."},
+};
+function FantasySources({sources}:{sources:SourceSummary[]}) {
+  const [open,setOpen]=useState<string|null>(null);
+  const example=projectSleeperPpr({position:"RB",rushingYards:70,rushingTouchdowns:.5,receptions:4,receivingYards:30,receivingTouchdowns:.2,fumblesLost:.1});
+  const scoring=[["Passing yards","+0.04 / yard"],["Passing TD","+4"],["Interception thrown","−1"],["Rushing / receiving yards","+0.10 / yard"],["Reception","+1"],["Rushing / receiving TD","+6"],["Lost fumble","−2"],["Two-point conversion","+2"],["Special teams TD","+6"],["Field goal: under 40 / 40–49 / 50+ yards","+3 / +4 / +5"],["Missed field goal","−1"],["Extra point made / missed","+1 / −1"]];
+  return <div className="space-y-5">
+    <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <Metric label="Configured providers" value={String(FANTASY_POINT_SOURCES.length)}/>
+      <Metric label="Weighting" value="Equal prior"/>
+      <div className="col-span-2 sm:col-span-1"><Metric label="Fantasy accuracy" value="Not graded"/></div>
+    </section>
+    <section className="rounded-2xl border bg-surface p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="eyebrow">Kalshi / Full PPR</p><h2 className="mt-1 text-lg font-semibold">One scoring standard</h2></div><span className="rounded-lg border px-3 py-1 text-xs text-muted">Pregame only</span></div>
+      <p className="mt-2 text-sm leading-6 text-muted">Sleeper's native full-PPR total is used when available. Other providers are converted from individual projected statistics. Rare events omitted by a provider are not independently estimated.</p>
+      <div className="mt-4 grid grid-cols-1 gap-x-6 sm:grid-cols-2">{scoring.map(([label,value])=><div key={label} className="flex items-center justify-between gap-3 border-b py-2.5 text-xs"><span className="text-muted">{label}</span><span className="shrink-0 font-semibold tabular">{value}</span></div>)}</div>
+      <div className="mt-4 rounded-xl border bg-background p-3"><p className="text-xs font-semibold">Illustrative running back projection</p><p className="mt-2 text-xs leading-6 text-muted">70 rushing yards + 0.5 rushing TD + 4 receptions + 30 receiving yards + 0.2 receiving TD − 0.1 lost fumble = <strong className="text-foreground">{example?.toFixed(1)} PPR points</strong>.</p><p className="text-[11px] text-muted">Example only; not a live forecast or historical grade.</p></div>
+    </section>
+    <section className="overflow-hidden rounded-2xl border bg-surface">
+      <div className="border-b p-4 sm:p-5"><h2 className="font-semibold">Fantasy projection sources</h2><p className="mt-1 text-xs leading-5 text-muted">Each valid, non-outlier provider receives equal influence. With all five available, each receives 20%; with fewer sources, weights are renormalized for that player. Availability is not verified by this dashboard.</p></div>
+      {FANTASY_POINT_SOURCES.map(id=>{
+        const source=sources.find(s=>s.id===id);
+        const info=FANTASY_METHODS[id];
+        const name=source?.name??id;
+        const expanded=open===id;
+        return <article key={id} className="border-b last:border-b-0">
+          <button type="button" aria-expanded={expanded} onClick={()=>setOpen(expanded?null:id)} className="grid w-full grid-cols-[minmax(0,1fr)_auto_20px] items-center gap-3 p-4 text-left hover:bg-background/60 sm:px-5">
+            <div className="flex min-w-0 items-center gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-lg border bg-background text-xs font-bold text-accent">{name.slice(0,2).toUpperCase()}</span><div className="min-w-0"><p className="text-sm font-semibold">{name}</p><p className="text-xs text-muted">{info.mode}</p></div></div>
+            <div className="text-right"><p className="text-sm font-semibold">20%</p><p className="text-[10px] text-muted">If all five qualify</p></div><ChevronDown className={"size-4 text-muted "+(expanded?"rotate-180":"")} aria-hidden="true"/>
+          </button>
+          {expanded&&<div className="space-y-3 border-t bg-background/50 p-4 sm:px-5"><p className="text-sm leading-6 text-muted">{info.detail}</p><div className="grid grid-cols-2 gap-2"><Metric label="Learned weight" value="Not calibrated"/><Metric label="Verified fantasy grades" value="None yet"/></div>{source&&<a href={source.href} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border bg-surface px-3 py-2 text-xs font-semibold">Visit source <ArrowUpRight className="size-3"/></a>}</div>}
+        </article>
+      })}
+      <div className="p-4 text-xs leading-5 text-muted">numberFire, Covers and Dimers remain available for supported individual stat markets, but are not used for fantasy-point consensus because their available stat coverage is incomplete.</div>
+    </section>
+    <section className="rounded-2xl border bg-surface p-4 sm:p-5"><h2 className="font-semibold">Calibration and limitations</h2><p className="mt-2 text-xs leading-6 text-muted">The fantasy model uses a conservative provisional variance rather than a historically fitted fantasy-point error distribution. At least two valid projections are required to publish a pregame probability; existing stricter top-pick and Results eligibility rules still apply. Historical fantasy actuals and live scoring are not yet verified against the settlement format. Interceptions remain a scoring component even though standalone interception markets are retired.</p></section>
+  </div>;
 }
