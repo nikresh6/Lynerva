@@ -1,5 +1,7 @@
 // Kalshi game fantasy markets settle on Sleeper default PPR.
 // Reconstructed points omit rare events when a provider does not project them.
+export const FANTASY_POINT_SOURCES = ["sleeper", "espn", "fantasypros", "cbs", "rotoballer"] as const;
+
 export interface FantasyProjectionStats {
   position?: "QB" | "RB" | "WR" | "TE" | "K";
   fantasyPpr?: number;

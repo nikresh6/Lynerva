@@ -4,7 +4,7 @@ import "server-only";
 
 import type { CanonicalMarket } from "@/lib/markets/types";
 import { getLearnedSourceWeights } from "./source-learning";
-import { projectSleeperPpr, type FantasyProjectionStats } from "./fantasy-points";
+import { FANTASY_POINT_SOURCES, projectSleeperPpr, type FantasyProjectionStats } from "./fantasy-points";
 import {
   ACTIVE_PROJECTION_SOURCES,
   type ActiveProjectionSource,
@@ -1675,7 +1675,7 @@ async function buildConsensus(
   season: number,
   week: number,
 ) {
-  const sources: readonly ActiveProjectionSource[] = market.family === "fantasy_points" ? ["sleeper", "espn", "fantasypros", "cbs", "rotoballer"] : ACTIVE_PROJECTION_SOURCES;
+  const sources: readonly ActiveProjectionSource[] = market.family === "fantasy_points" ? FANTASY_POINT_SOURCES : ACTIVE_PROJECTION_SOURCES;
   const [settled, learned] = await Promise.all([
     Promise.allSettled(
       sources.map((source) => sourceProjection(source, market, season, week)),
