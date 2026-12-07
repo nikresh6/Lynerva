@@ -815,7 +815,7 @@ async function buildUpcomingScorecard(): Promise<WeeklyScorecard | null> {
   );
 
   const candidates = await db
-    .select({
+    .selectDistinctOn([predictions.normalizedMarketId], {
       id: predictions.id,
       normalizedMarketId: predictions.normalizedMarketId,
       predictedProbabilityBps: predictions.predictedProbabilityBps,
@@ -850,9 +850,10 @@ async function buildUpcomingScorecard(): Promise<WeeklyScorecard | null> {
         sql`${predictions.features}->>'projectionSeason' = ${String(season)}`,
         sql`${predictions.features}->>'projectionWeek' = ${String(week)}`,
         sql`coalesce(${predictions.features}->>'live', 'false') <> 'true'`,
+        sql`jsonb_typeof(${predictions.features}->'lynervaScore') = 'number'`,
       ),
     )
-    .orderBy(desc(predictions.predictedAt))
+    .orderBy(predictions.normalizedMarketId, desc(predictions.predictedAt))
     .limit(8_000);
 
   const scoped = candidates.filter(
@@ -1176,6 +1177,7 @@ let scorecardCache: { weeks: WeeklyScorecard[]; at: number } | null = null;
 let scorecardReadAt = 0;
 let scorecardRead: Promise<void> | null = null;
 let fallbackRead: Promise<WeeklyScorecard[]> | null = null;
+let fallbackCache: { weeks: WeeklyScorecard[]; at: number } | null = null;
 
 async function restoreScorecardCache() {
   if (scorecardRead) return scorecardRead;
@@ -1210,13 +1212,19 @@ function withoutExpiredPreviews(weeks: WeeklyScorecard[], fresh: boolean) {
 
 export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
   await restoreScorecardCache();
-  if (scorecardCache) {
-    return withoutExpiredPreviews(scorecardCache.weeks, Date.now() - scorecardCache.at < 5 * 60_000);
+  if (scorecardCache && Date.now() - scorecardCache.at < 5 * 60_000) {
+    return withoutExpiredPreviews(scorecardCache.weeks, true);
   }
-  // Cold bootstrap only: read frozen history, never scan or write previews
-  // on the page request. The scheduler publishes the complete card.
-  if (!fallbackRead) fallbackRead = buildWeeklyScorecards(false)
-    .finally(() => { fallbackRead = null; });
+  // During a worker outage, read frozen history at a bounded cadence instead
+  // of serving indefinitely stale results. Never rebuild previews on a read.
+  if (fallbackCache && Date.now() - fallbackCache.at < 120_000) return fallbackCache.weeks;
+  if (!fallbackRead) fallbackRead = buildWeeklyScorecards(false).then(weeks => {
+    if (weeks.length) {
+      fallbackCache = { weeks, at: Date.now() };
+      return weeks;
+    }
+    return fallbackCache?.weeks ?? (scorecardCache ? withoutExpiredPreviews(scorecardCache.weeks, false) : []);
+  }).finally(() => { fallbackRead = null; });
   return fallbackRead;
 }
 
@@ -1254,6 +1262,7 @@ export async function refreshWeeklyScorecards() {
       ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, stored_at = excluded.stored_at
     `);
     scorecardCache = { weeks, at: Date.now() };
+    fallbackCache = null;
     await lease.retryAfter(90);
     console.info("[scorecard-publish] completed", { weeks: weeks.length, settled: weeks[0]?.settled });
   } catch (error) {

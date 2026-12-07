@@ -91,6 +91,24 @@ export async function recordPredictionResult(input: {
   return scores;
 }
 
+async function gradeKnownPrediction(candidate: {
+  id: string;
+  predictedProbabilityBps: number;
+  executablePriceBps: number;
+  edgeBps: number;
+  features: (typeof predictions.$inferSelect)["features"];
+}, settlement: NonNullable<Awaited<ReturnType<typeof fetchKalshiMarketSettlement>>>) {
+  const perspective = recommendedPredictionPerspective(candidate);
+  const outcome = perspective.side === settlement.result ? 1 : 0;
+  await getDb().insert(predictionResults).values({
+    predictionId: candidate.id,
+    outcome,
+    settledAt: settlement.settledAt,
+    settlementSource: "kalshi_market_result",
+    ...scorePredictionResult(perspective.probabilityBps, outcome),
+  }).onConflictDoNothing({ target: predictionResults.predictionId });
+}
+
 export async function settleLockedScorecardPredictions(options?: {
   force?: boolean;
 }) {
@@ -150,14 +168,7 @@ export async function settleLockedScorecardPredictions(options?: {
     for (const candidate of lockedCandidates) {
       const settlement = byTicker.get(candidate.ticker);
       if (!settlement) continue;
-      const perspective = recommendedPredictionPerspective(candidate);
-      const hit = perspective.side === settlement.result ? 1 : 0;
-      await recordPredictionResult({
-        predictionId: candidate.id,
-        outcome: hit,
-        settledAt: settlement.settledAt,
-        settlementSource: "kalshi_market_result",
-      });
+      await gradeKnownPrediction(candidate, settlement);
       await db
         .update(marketListings)
         .set({ status: "settled" })
@@ -245,14 +256,7 @@ export async function settleKalshiPredictions() {
   for (const candidate of selected) {
     const settlement = byTicker.get(candidate.ticker);
     if (!settlement) continue;
-    const perspective = recommendedPredictionPerspective(candidate);
-    const hit = perspective.side === settlement.result ? 1 : 0;
-    await recordPredictionResult({
-      predictionId: candidate.id,
-      outcome: hit,
-      settledAt: settlement.settledAt,
-      settlementSource: "kalshi_market_result",
-    });
+    await gradeKnownPrediction(candidate, settlement);
     await db
       .update(marketListings)
       .set({ status: "settled" })

@@ -1,4 +1,8 @@
 import { after } from "next/server";
+import { and, gte, lte, eq } from "drizzle-orm";
+import { getDb } from "@/db";
+import { nflGames } from "@/db/schema";
+import type { MarketsPayload } from "@/lib/markets/service";
 import { createHash } from "node:crypto";
 import { acquireJobLease } from "@/lib/background/job-lease";
 import { persistMarkets } from "@/lib/markets/persist";
@@ -145,6 +149,38 @@ function readList(value: string | null): string[] {
   } catch { return []; }
 }
 
+// Share the same bounded prediction selection for a newly published feed
+// and for a previously published snapshot. A 15-minute heartbeat otherwise
+// only sees stale snapshots, so its prediction persistence branch never runs.
+async function persistPregameSnapshot(snapshot: MarketsPayload) {
+  const pregame = snapshot.opportunities.filter(market => !market.isLive &&
+    market.canonical && market.model.probabilityBps !== null && market.executablePriceBps !== null);
+  const sorted = pregame.toSorted((a,b) => (b.lynervaScore ?? -1) - (a.lynervaScore ?? -1));
+  // Reserve coverage for every upcoming game rather than letting Sunday drown out TNF.
+  const counts = new Map<string, number>();
+  const keep = sorted.filter(market => {
+    const key = market.canonical?.matchup ?? "";
+    if (market.canonical?.family === "moneyline") return true;
+    const count = counts.get(key) ?? 0;
+    if (count >= 10) return false;
+    counts.set(key, count + 1);
+    return true;
+  }).slice(0, 160);
+  await persistMarkets({ ...snapshot, opportunities: keep }, { snapshotOnly: true });
+}
+let scheduledWindow: { checkedAt: number; active: boolean } | null = null;
+async function marketWindowActive() {
+  if (scheduledWindow && Date.now() - scheduledWindow.checkedAt < 120_000) return scheduledWindow.active;
+  const now = Date.now();
+  const rows = await getDb().select({ id: nflGames.id }).from(nflGames)
+    .where(and(eq(nflGames.seasonType, "REG"),
+      gte(nflGames.kickoffAt, new Date(now - 5 * 60 * 60_000)),
+      lte(nflGames.kickoffAt, new Date(now + 12 * 60 * 60_000)))).limit(1);
+  const active = rows.length > 0;
+  scheduledWindow = { checkedAt: now, active };
+  return active;
+}
+
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const board = params.get("board") === "1";
@@ -176,8 +212,22 @@ export async function GET(request: Request) {
     after(async () => {
       try { await refreshNflHistoryIfDue(currentNflSeason()); }
       catch (error) { console.error("[nflverse-maintenance] failed", error); }
-      try { await getFreshMarketOpportunities(); }
-      catch (error) { console.error("[market-maintenance] failed", error); }
+      try {
+        // A scheduler heartbeat should not build thousands of markets on an
+        // idle weekday. Interactive rescue still works on demand.
+        if (maintenanceRead && !(await marketWindowActive())) return;
+        const snapshot = await getFreshMarketOpportunities();
+        if (!snapshot.stale && snapshot.opportunities.length) {
+          const lease = await acquireJobLease("market-predictions", 600);
+          if (lease) {
+            try { await persistPregameSnapshot(snapshot); }
+            catch (error) {
+              await lease.retryAfter(120).catch(() => undefined);
+              throw error;
+            }
+          }
+        }
+      } catch (error) { console.error("[market-maintenance] failed", error); }
     });
   }
   // Persist the actual recent pregame snapshot separately from the read response.
@@ -194,20 +244,7 @@ export async function GET(request: Request) {
           await lease.retryAfter(120);
           return;
         }
-        const pregame = snapshot.opportunities.filter(market => !market.isLive &&
-          market.canonical && market.model.probabilityBps !== null && market.executablePriceBps !== null);
-        const sorted = pregame.toSorted((a,b) => (b.lynervaScore ?? -1) - (a.lynervaScore ?? -1));
-        // Reserve coverage for every upcoming game rather than letting Sunday drown out TNF.
-        const counts = new Map<string, number>();
-        const keep = sorted.filter(market => {
-          const key = market.canonical?.matchup ?? "";
-          if (market.canonical?.family === "moneyline") return true;
-          const count = counts.get(key) ?? 0;
-          if (count >= 10) return false;
-          counts.set(key, count + 1);
-          return true;
-        }).slice(0, 160);
-        await persistMarkets({ ...snapshot, opportunities: keep }, { snapshotOnly: true });
+        await persistPregameSnapshot(snapshot);
       } catch (error) {
         await lease.retryAfter(120).catch(() => undefined);
         console.error("[market-prediction-persistence] failed", error);

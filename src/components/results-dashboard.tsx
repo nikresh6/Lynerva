@@ -101,6 +101,7 @@ function EquityCurve({ week }: { week: WeeklyScorecard }) {
 
 export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScorecard[] }) {
   const [weeks, setWeeks] = useState(initialWeeks);
+  const [refreshDelayed, setRefreshDelayed] = useState(false);
   const [selectedKey, setSelectedKey] = useState(weeks[0]?.key ?? "");
   const previousNewestKey = useRef(weeks[0]?.key ?? "");
 
@@ -120,9 +121,11 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
         const body = await response.json() as { weeks?: WeeklyScorecard[] };
         if (!Array.isArray(body.weeks) || !body.weeks.length) throw new Error("Empty scorecard");
         if (!disposed) setWeeks(current => JSON.stringify(current) === JSON.stringify(body.weeks) ? current : body.weeks!);
+        if (!disposed) setRefreshDelayed(false);
         failures = 0;
         nextAttempt = Date.now() + 30_000;
       } catch {
+        if (!disposed) setRefreshDelayed(true);
         failures++;
         nextAttempt = Date.now() + Math.min(180_000, 30_000 * 2 ** Math.min(failures, 3));
       } finally {
@@ -246,6 +249,7 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
         </div>
       </section>
 
+      {refreshDelayed ? <p role="status" className="rounded-xl border bg-surface p-3 text-xs text-muted">Refresh delayed. Showing the last verified scorecard; retrying automatically.</p> : null}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Weekly scorecard summary">
         {[
           ["Record", record, week.settled ? settledRate : null],
