@@ -1,4 +1,4 @@
-import { lockEligibleScorecards } from "@/lib/model/scorecard";
+import { refreshWeeklyScorecards } from "@/lib/model/scorecard";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const result = await lockEligibleScorecards();
+    const result = await refreshWeeklyScorecards();
     return Response.json({ ok: true, result });
   } catch (error) {
     console.error("[scorecard-cron] failed", error);

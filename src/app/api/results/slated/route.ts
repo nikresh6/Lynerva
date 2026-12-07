@@ -34,14 +34,14 @@ async function readShortlist() {
 
 export async function GET() {
   try {
-    if (!cached || Date.now() - cached.at >= 120_000) {
+    if (!cached || Date.now() - cached.at >= 30_000) {
       if (!pending) pending = readShortlist().then(body => {
         cached = { at: Date.now(), body };
         return body;
       }).finally(() => { pending = null; });
       await pending;
     }
-    return Response.json(cached!.body, { headers: { "Cache-Control": "public, max-age=30, s-maxage=60" } });
+    return Response.json(cached!.body, { headers: { "Cache-Control": "public, max-age=10, s-maxage=15" } });
   } catch (error) {
     console.error("Results shortlist unavailable", error);
     return Response.json(

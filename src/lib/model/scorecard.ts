@@ -2,6 +2,7 @@ import "server-only";
 
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { getDb } from "@/db";
+import { acquireJobLease } from "@/lib/background/job-lease";
 import {
   marketListings,
   nflGames,
@@ -18,7 +19,8 @@ import { selectScorecardBucketLeaders } from "./scorecard-selection";
 export { selectScorecardBucketLeaders } from "./scorecard-selection";
 
 const SCORECARD_BUCKET_LAUNCH_AT = new Date("2026-09-21T16:10:00.000Z");
-const LOCK_SCAN_WINDOW_MS = 14 * 24 * 60 * 60_000;
+// The selection gate rejects signals older than eight hours at cutoff.
+const LOCK_SCAN_WINDOW_MS = 8 * 60 * 60_000 + 10 * 60_000;
 const LOCK_LEAD_MS = 5 * 60_000;
 
 type ScorecardBucket =
@@ -763,7 +765,7 @@ export async function lockEligibleScorecards() {
 }
 
 
-const PREVIEW_LOOKBACK_MS = 4 * 24 * 60 * 60_000;
+const PREVIEW_LOOKBACK_MS = 8 * 60 * 60_000;
 
 /**
  * Shows an honest, mutable projection of a future scorecard using precisely
@@ -772,7 +774,7 @@ const PREVIEW_LOOKBACK_MS = 4 * 24 * 60 * 60_000;
  * Stars appear on the main Picks board for predicted selections slated to
  * appear in the Results scorecard. Previews save a durable shortlist, not a frozen result.
  */
-export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
+async function buildUpcomingScorecard(): Promise<WeeklyScorecard | null> {
   const db = getDb();
   const now = new Date();
   const schedule = await db
@@ -940,11 +942,9 @@ export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
   };
 }
 
-export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
+async function buildWeeklyScorecards(includePreview: boolean): Promise<WeeklyScorecard[]> {
   try {
     const db = getDb();
-    // A delayed worker must not make previously recorded stars disappear.
-    try { await promoteRecordedShortlists(); } catch (error) { console.error("Scorecard shortlist promotion failed; retaining historical cards", error); }
     const rows = await db
       .select({
         scorecardId: weeklyScorecardPicks.id,
@@ -1138,7 +1138,7 @@ export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
     // Display an honest, mutable upcoming slate alongside permanent locked rows.
     // Never mutate or replace a historical pick after its pregame lock.
     try {
-      const upcoming = await getUpcomingScorecard();
+      const upcoming = includePreview ? await buildUpcomingScorecard() : null;
       if (upcoming) {
         const existing = cards.find((card) => card.key === upcoming.key);
         if (existing) {
@@ -1169,10 +1169,95 @@ export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
   }
 }
 
+// A single small, durable public read model replaces per-visitor prediction
+// scans. It shares the existing cache table, so no schema migration is needed.
+const SCORECARD_CACHE_ID = "scorecards:v1";
+let scorecardCache: { weeks: WeeklyScorecard[]; at: number } | null = null;
+let scorecardReadAt = 0;
+let scorecardRead: Promise<void> | null = null;
+let fallbackRead: Promise<WeeklyScorecard[]> | null = null;
+
+async function restoreScorecardCache() {
+  if (scorecardRead) return scorecardRead;
+  if (Date.now() - scorecardReadAt < 15_000) return;
+  scorecardReadAt = Date.now();
+  scorecardRead = (async () => {
+    try {
+      const rows = await getDb().execute(sql`
+        SELECT payload, stored_at FROM market_feed_cache
+        WHERE id = ${SCORECARD_CACHE_ID}
+        AND stored_at > ${new Date(scorecardCache?.at ?? 0).toISOString()}::timestamptz
+      `);
+      const row = rows[0] as Record<string, unknown> | undefined;
+      if (!row) return;
+      const at = row.stored_at instanceof Date ? row.stored_at.getTime() : Date.parse(String(row.stored_at));
+      if (Array.isArray(row.payload) && row.payload.length && Number.isFinite(at) &&
+          (!scorecardCache || at > scorecardCache.at)) {
+        scorecardCache = { weeks: row.payload as WeeklyScorecard[], at };
+      }
+    } catch (error) { console.warn("[scorecard-cache] read failed", error); }
+  })().finally(() => { scorecardRead = null; });
+  return scorecardRead;
+}
+
+function withoutExpiredPreviews(weeks: WeeklyScorecard[], fresh: boolean) {
+  const now = Date.now();
+  return weeks.map(week => ({ ...week, picks: week.picks.filter(pick =>
+    pick.trackingStatus !== "slated" ||
+    (fresh && Boolean(pick.lockAt) && Date.parse(pick.lockAt!) > now)) }))
+    .filter(week => week.picks.length || week.settled > 0 || week.recoveryNote);
+}
+
+export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
+  await restoreScorecardCache();
+  if (scorecardCache) {
+    return withoutExpiredPreviews(scorecardCache.weeks, Date.now() - scorecardCache.at < 5 * 60_000);
+  }
+  // Cold bootstrap only: read frozen history, never scan or write previews
+  // on the page request. The scheduler publishes the complete card.
+  if (!fallbackRead) fallbackRead = buildWeeklyScorecards(false)
+    .finally(() => { fallbackRead = null; });
+  return fallbackRead;
+}
+
+export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
+  await restoreScorecardCache();
+  if (!scorecardCache || Date.now() - scorecardCache.at >= 5 * 60_000) return null;
+  const weeks = withoutExpiredPreviews(scorecardCache.weeks, true);
+  const week = weeks.find(card => card.picks.some(pick => pick.trackingStatus === "slated"));
+  return week ? { ...week, picks: week.picks.filter(pick => pick.trackingStatus === "slated") } : null;
+}
+
 export async function refreshWeeklyScorecards() {
-  // Keep network settlement work out of the user's page-load path. The
-  // long-running scheduler is authoritative; page visits also enqueue this
-  // bounded self-heal after the response has already been sent.
-  await lockEligibleScorecards();
-  await settleLockedScorecardPredictions();
+  // Protect the kickoff lock separately from slower settlement and publishing.
+  const lockLease = await acquireJobLease("scorecard-lock", 300);
+  if (lockLease) {
+    try {
+      await lockEligibleScorecards();
+      await lockLease.retryAfter(45);
+    } catch (error) {
+      await lockLease.retryAfter(30).catch(() => undefined);
+      console.error("[scorecard-lock] failed", error);
+    }
+  }
+  const lease = await acquireJobLease("scorecard-publish", 300);
+  if (!lease) return;
+  try {
+    // A failed or rate-limited provider must not prevent the read model from
+    // being published with the latest verified frozen rows.
+    await settleLockedScorecardPredictions().catch(error => console.warn("[scorecard-settle] failed", error));
+    const weeks = await buildWeeklyScorecards(true);
+    if (!weeks.length) throw new Error("Empty scorecard build; retaining last verified snapshot");
+    await getDb().execute(sql`
+      INSERT INTO market_feed_cache (id, payload, stored_at)
+      VALUES (${SCORECARD_CACHE_ID}, ${JSON.stringify(weeks)}::jsonb, now())
+      ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, stored_at = excluded.stored_at
+    `);
+    scorecardCache = { weeks, at: Date.now() };
+    await lease.retryAfter(90);
+    console.info("[scorecard-publish] completed", { weeks: weeks.length, settled: weeks[0]?.settled });
+  } catch (error) {
+    await lease.retryAfter(45).catch(() => undefined);
+    throw error;
+  }
 }

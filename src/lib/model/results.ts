@@ -1,7 +1,9 @@
 import "server-only";
 
-import { and, desc, eq, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, lte, sql } from "drizzle-orm";
 import { getDb } from "@/db";
+import { acquireJobLease } from "@/lib/background/job-lease";
+import { ProviderError } from "@/lib/providers/http";
 import {
   marketListings,
   predictionResults,
@@ -39,6 +41,10 @@ async function fetchSettlements(tickers: string[]) {
         byTicker.set(batch[batchIndex]!, settlement.value);
       }
     });
+    if (settlements.some(item => item.status === "rejected" && item.reason instanceof ProviderError && item.reason.status === 429)) {
+      console.warn("[settlement] provider rate limited; deferring remaining tickers");
+      break;
+    }
     if (index + 3 < tickers.length) {
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
@@ -98,6 +104,9 @@ export async function settleLockedScorecardPredictions(options?: {
   if (lockedSettlementInflight) return lockedSettlementInflight;
 
   lockedSettlementInflight = (async () => {
+    const lease = await acquireJobLease("locked-settlements", 300);
+    if (!lease) return { checked: 0, settledMarkets: 0, graded: 0 };
+    try {
     const db = getDb();
     const lockedCandidates = await db
       .select({
@@ -127,9 +136,12 @@ export async function settleLockedScorecardPredictions(options?: {
         and(
           eq(marketListings.platform, "kalshi"),
           isNull(predictionResults.predictionId),
+          // Do not repeatedly query contracts for games that have just started.
+          lte(weeklyScorecardPicks.lockedAt, new Date(Date.now() - 90 * 60_000)),
         ),
       )
-      .limit(50);
+      .orderBy(desc(weeklyScorecardPicks.season), desc(weeklyScorecardPicks.week), sql`md5(${predictions.id} || floor(extract(epoch from now()) / 120)::text)`)
+      .limit(30);
 
     const uniqueTickers = [...new Set(lockedCandidates.map((row) => row.ticker))];
     const byTicker = await fetchSettlements(uniqueTickers);
@@ -154,11 +166,16 @@ export async function settleLockedScorecardPredictions(options?: {
     }
 
     lockedSettlementLastCheckedAt = Date.now();
+    await lease.retryAfter(90);
     return {
       checked: lockedCandidates.length,
       settledMarkets: byTicker.size,
       graded,
     };
+    } catch (error) {
+      await lease.retryAfter(90).catch(() => undefined);
+      throw error;
+    }
   })();
 
   try {

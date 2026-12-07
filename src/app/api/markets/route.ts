@@ -15,18 +15,21 @@ import type { MarketOpportunity, MarketSide } from "@/lib/markets/types";
 import { filterAndSortMarkets, parseMarketFilters } from "@/lib/markets/filters";
 import { marketMatchesSearchIntent, parseMarketSearchQuery } from "@/lib/markets/search";
 import { resultsPickKey } from "@/lib/model/results-pick-key";
+import { refreshWeeklyScorecards } from "@/lib/model/scorecard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 let lastMaintenanceQueuedAt = 0;
 let lastPredictionQueuedAt = 0;
+let lastScorecardQueuedAt = 0;
 // Cache expansion by immutable source row and cache serialized pages per snapshot.
 // Bounded memory prevents unique searches from filling a warm worker.
 let expandedRows = new WeakMap<MarketOpportunity, MarketOpportunity[]>();
 let expandedSnapshot = "";
 const pageCache = new Map<string, { body: string; etag: string }>();
 let pageCacheBytes = 0;
+const recentPages = new Map<string, { at: number; page: {body: string; etag: string} }>();
 const PAGE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 
 function cachedResponse(request: Request, page: {body: string; etag: string}, stale: boolean, live: boolean) {
@@ -147,13 +150,18 @@ export async function GET(request: Request) {
   const board = params.get("board") === "1";
   const live = params.get("live") === "1";
   const game = normalizeMatchup(params.get("game") ?? "");
-  const limit = Math.min(300, Math.max(30, Number(params.get("limit")) || 30));
+  const limit = Math.min(300, Math.max(30, Math.floor(Number(params.get("limit")) || 30)));
   // Pregame pages can rely on the five-minute background model refresh. Live
   // pages keep a much tighter refresh budget for score and pace context.
   const maxAgeMs = live ? 5 * 60_000 : 10 * 60_000;
   // Scheduled bare requests use only a small summary. Interactive reads still
   // load the full feed to preserve filtering, sorting, and market detail.
   const maintenanceRead = !board && params.get("full") !== "1";
+  // A recently serialized public page can be returned without a database
+  // round trip or loading the entire compressed market feed.
+  const queryKey = JSON.stringify([...params.entries()].sort(([a],[b]) => a.localeCompare(b)));
+  const early = board ? recentPages.get(queryKey) : undefined;
+  if (early && Date.now() - early.at < (live ? 15_000 : 45_000)) return cachedResponse(request, early.page, false, live);
   const summary = maintenanceRead ? await getMarketSnapshotSummary(maxAgeMs) : null;
   const payload = maintenanceRead ? null : await getMarketOpportunities(maxAgeMs);
   const ageMs = Date.now() - Date.parse(summary?.fetchedAt ?? payload!.fetchedAt);
@@ -209,6 +217,11 @@ export async function GET(request: Request) {
   // The scheduler calls the bare route and only needs health metadata. Do not
   // expand every alternate line, score both sides or serialize the full board.
   if (summary) {
+    // Existing external heartbeat also drives the small, leased scorecard job.
+    if (Date.now() - lastScorecardQueuedAt >= 60_000) {
+      lastScorecardQueuedAt = Date.now();
+      after(async () => { try { await refreshWeeklyScorecards(); } catch (error) { console.error("[scorecard-heartbeat] failed", error); } });
+    }
     return Response.json({ ...summary, displayedCount: Math.min(30, summary.ratedCount) },
       { headers: { "Cache-Control": "no-store" } });
   }
@@ -230,6 +243,7 @@ export async function GET(request: Request) {
     expandedSnapshot = payload.fetchedAt;
     expandedRows = new WeakMap();
     pageCache.clear();
+    recentPages.clear();
     pageCacheBytes = 0;
   }
   const cacheKey = board && payload.opportunities.length
@@ -313,10 +327,13 @@ export async function GET(request: Request) {
         const oldest = pageCache.keys().next().value;
         if (oldest === undefined) break;
         pageCacheBytes -= Buffer.byteLength(pageCache.get(oldest)!.body);
+        const evicted = pageCache.get(oldest);
         pageCache.delete(oldest);
+        for (const [key, value] of recentPages) if (value.page === evicted) recentPages.delete(key);
       }
       pageCache.set(cacheKey, page);
       pageCacheBytes += bytes;
+      if (!payload.stale) recentPages.set(queryKey, { at: Date.now(), page });
     }
     return cachedResponse(request, page, Boolean(payload.stale), live);
   }

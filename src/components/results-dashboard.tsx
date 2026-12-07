@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import {
   Check,
   ChevronLeft,
@@ -100,17 +99,46 @@ function EquityCurve({ week }: { week: WeeklyScorecard }) {
   );
 }
 
-export function ResultsDashboard({ weeks }: { weeks: WeeklyScorecard[] }) {
-  const router = useRouter();
+export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScorecard[] }) {
+  const [weeks, setWeeks] = useState(initialWeeks);
   const [selectedKey, setSelectedKey] = useState(weeks[0]?.key ?? "");
   const previousNewestKey = useRef(weeks[0]?.key ?? "");
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") router.refresh();
-    }, 60_000);
-    return () => window.clearInterval(timer);
-  }, [router]);
+    let disposed = false;
+    let request: AbortController | null = null;
+    let nextAttempt = 0;
+    let failures = 0;
+    const refresh = async () => {
+      if (disposed || request || document.visibilityState !== "visible" || Date.now() < nextAttempt) return;
+      const controller = new AbortController();
+      request = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 10_000);
+      try {
+        const response = await fetch("/api/results/scorecard", { signal: controller.signal });
+        if (!response.ok) throw new Error("Scorecard unavailable");
+        const body = await response.json() as { weeks?: WeeklyScorecard[] };
+        if (!Array.isArray(body.weeks) || !body.weeks.length) throw new Error("Empty scorecard");
+        if (!disposed) setWeeks(current => JSON.stringify(current) === JSON.stringify(body.weeks) ? current : body.weeks!);
+        failures = 0;
+        nextAttempt = Date.now() + 30_000;
+      } catch {
+        failures++;
+        nextAttempt = Date.now() + Math.min(180_000, 30_000 * 2 ** Math.min(failures, 3));
+      } finally {
+        window.clearTimeout(timeout);
+        request = null;
+      }
+    };
+    const timer = window.setInterval(() => void refresh(), 30_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      disposed = true;
+      request?.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, []);
 
   useEffect(() => {
     const newest = weeks[0]?.key ?? "";
