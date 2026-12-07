@@ -1230,7 +1230,11 @@ export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
 
 export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
   await restoreScorecardCache();
-  if (!scorecardCache || Date.now() - scorecardCache.at >= 5 * 60_000) return null;
+  // A missing/stale publication is not a verified empty shortlist.
+  // The API must report an outage instead of erasing valid client stars.
+  if (!scorecardCache || Date.now() - scorecardCache.at >= 5 * 60_000) {
+    throw new Error("Scorecard publication unavailable or stale");
+  }
   const weeks = withoutExpiredPreviews(scorecardCache.weeks, true);
   const week = weeks.find(card => card.picks.some(pick => pick.trackingStatus === "slated"));
   return week ? { ...week, picks: week.picks.filter(pick => pick.trackingStatus === "slated") } : null;

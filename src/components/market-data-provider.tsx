@@ -554,41 +554,63 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
   };
 }
 
+type ResultsStar = { key: string; lockAt: string };
+type VerifiedStars = { at: number; items: ResultsStar[] };
+let verifiedStars: VerifiedStars | null = null;
+let starsRequest: Promise<VerifiedStars> | null = null;
+const STAR_RETENTION_MS = 15 * 60_000;
+
+function activeStarKeys(snapshot: VerifiedStars | null) {
+  const now = Date.now();
+  if (!snapshot || now - snapshot.at > STAR_RETENTION_MS) return new Set<string>();
+  return new Set(snapshot.items.filter(item => Date.parse(item.lockAt) > now).map(item => item.key));
+}
+
+async function fetchVerifiedStars() {
+  if (starsRequest) return starsRequest;
+  starsRequest = (async () => {
+    const response = await fetch("/api/results/slated", { signal: AbortSignal.timeout(12_000) });
+    if (!response.ok) throw new Error("Results unavailable");
+    const body = await response.json() as { starred?: ResultsStar[] };
+    if (!Array.isArray(body.starred) || body.starred.some(item =>
+      typeof item.key !== "string" || !Number.isFinite(Date.parse(item.lockAt)))) {
+      throw new Error("Invalid shortlist");
+    }
+    verifiedStars = { at: Date.now(), items: body.starred };
+    return verifiedStars;
+  })().finally(() => { starsRequest = null; });
+  return starsRequest;
+}
+
 export function useResultsStars(enabled = true) {
-  const [keys, setKeys] = useState<Set<string>>(() => new Set());
+  const [keys, setKeys] = useState<Set<string>>(() => activeStarKeys(verifiedStars));
   const [unavailable, setUnavailable] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
-    let controller: AbortController | null = null;
-    let lastSuccess = 0;
+    let loading = false;
+    let nextAttempt = 0;
+    const update = () => {
+      const next = activeStarKeys(verifiedStars);
+      setKeys(previous => previous.size === next.size && [...next].every(key => previous.has(key)) ? previous : next);
+    };
     const load = async () => {
-      if (controller) return;
-      const current = new AbortController();
-      controller = current;
-      const timeout = window.setTimeout(() => current.abort(), 20_000);
+      if (disposed || loading || document.visibilityState !== "visible" || Date.now() < nextAttempt) return;
+      loading = true;
       try {
-        const response = await fetch("/api/results/slated", { signal: current.signal });
-        if (!response.ok) throw new Error("Results unavailable");
-        const payload = await response.json() as { starred?: Array<{ key: string }> };
-        if (!disposed) {
-          setKeys(new Set((payload.starred ?? []).map(item => item.key)));
-          setUnavailable(false);
-          lastSuccess = Date.now();
-        }
+        await fetchVerifiedStars();
+        if (!disposed) { update(); setUnavailable(false); }
+        nextAttempt = Date.now() + 60_000;
       } catch {
-        if (!disposed) {
-          setUnavailable(true);
-          if (Date.now() - lastSuccess > 5 * 60_000) setKeys(new Set());
-        }
-      } finally {
-        window.clearTimeout(timeout);
-        if (controller === current) controller = null;
-      }
+        if (!disposed) { update(); setUnavailable(true); }
+        nextAttempt = Date.now() + 30_000;
+      } finally { loading = false; }
     };
     void load();
-    const interval = window.setInterval(() => { if (document.visibilityState === "visible") void load(); }, 180_000);
-    return () => { disposed = true; controller?.abort(); window.clearInterval(interval); };
+    const interval = window.setInterval(() => { if (document.visibilityState === "visible") { update(); void load(); } }, 15_000);
+    const onVisible = () => { if (document.visibilityState === "visible") { update(); void load(); } };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { disposed = true; window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
   }, [enabled]);
   return { keys, unavailable };
 }

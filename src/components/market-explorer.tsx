@@ -531,7 +531,7 @@ export function MarketExplorer({
                 </span>
               </p>
               <p className="text-[11px] leading-4 text-muted">
-                {resultsStarKeys.size ? "Starred picks may change before kickoff." : "No verified Results selections available yet."}
+                {starsUnavailable ? "Waiting for a verified shortlist refresh." : resultsStarKeys.size ? "Starred picks may change before kickoff." : "No verified Results selections available yet."}
               </p>
             </div>
           </div>
