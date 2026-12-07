@@ -168,17 +168,21 @@ async function persistPregameSnapshot(snapshot: MarketsPayload) {
   }).slice(0, 160);
   await persistMarkets({ ...snapshot, opportunities: keep }, { snapshotOnly: true });
 }
-let scheduledWindow: { checkedAt: number; active: boolean } | null = null;
-async function marketWindowActive() {
-  if (scheduledWindow && Date.now() - scheduledWindow.checkedAt < 120_000) return scheduledWindow.active;
+type MarketWindow = "idle" | "early" | "near-or-live";
+let scheduledWindow: { checkedAt: number; window: MarketWindow } | null = null;
+async function marketWindow(): Promise<MarketWindow> {
   const now = Date.now();
-  const rows = await getDb().select({ id: nflGames.id }).from(nflGames)
+  if (scheduledWindow && now - scheduledWindow.checkedAt < 120_000) return scheduledWindow.window;
+  const rows = await getDb().select({ kickoffAt: nflGames.kickoffAt }).from(nflGames)
     .where(and(eq(nflGames.seasonType, "REG"),
       gte(nflGames.kickoffAt, new Date(now - 5 * 60 * 60_000)),
-      lte(nflGames.kickoffAt, new Date(now + 12 * 60 * 60_000)))).limit(1);
-  const active = rows.length > 0;
-  scheduledWindow = { checkedAt: now, active };
-  return active;
+      lte(nflGames.kickoffAt, new Date(now + 12 * 60 * 60_000)))).limit(32);
+  // Preserve the faster cadence whenever a game could be live or is close
+  // to kickoff. Otherwise two 15-minute heartbeats share one market build.
+  const window: MarketWindow = !rows.length ? "idle" :
+    rows.some(row => row.kickoffAt.getTime() <= now + 2 * 60 * 60_000) ? "near-or-live" : "early";
+  scheduledWindow = { checkedAt: now, window };
+  return window;
 }
 
 export async function GET(request: Request) {
@@ -215,7 +219,15 @@ export async function GET(request: Request) {
       try {
         // A scheduler heartbeat should not build thousands of markets on an
         // idle weekday. Interactive rescue still works on demand.
-        if (maintenanceRead && !(await marketWindowActive())) return;
+        if (maintenanceRead) {
+          const window = await marketWindow();
+          if (window === "idle") return;
+          // Leave interactive rescue and live/near-kickoff cadence unchanged.
+          // A 25-minute threshold on the 15-minute heartbeat gives a roughly
+          // 30-minute cycle, within the 35-minute shared snapshot lifetime.
+          if (window === "early" && ratedCount > 0 &&
+              Number.isFinite(ageMs) && ageMs >= 0 && ageMs < 25 * 60_000) return;
+        }
         const snapshot = await getFreshMarketOpportunities();
         if (!snapshot.stale && snapshot.opportunities.length) {
           const lease = await acquireJobLease("market-predictions", 600);
