@@ -55,26 +55,6 @@ const listingStateById = new Map<
   { signature: string; status: string; writtenAt: number }
 >();
 
-let persistenceIndexesPromise: Promise<void> | null = null;
-
-function ensurePersistenceIndexes() {
-  if (persistenceIndexesPromise) return persistenceIndexesPromise;
-  const db = getDb();
-  persistenceIndexesPromise = Promise.all([
-    db.execute(
-      sql.raw(
-        "CREATE INDEX IF NOT EXISTS predictions_time_idx ON predictions (predicted_at)",
-      ),
-    ),
-  ])
-    .then(() => undefined)
-    .catch((error) => {
-      persistenceIndexesPromise = null;
-      throw error;
-    });
-  return persistenceIndexesPromise;
-}
-
 function stateSignature(parts: unknown[]) {
   return JSON.stringify(parts);
 }
@@ -98,10 +78,8 @@ export async function persistMarkets(payload: MarketsPayload, options: { snapsho
     }),
   );
 
-  // The Railway service has one long-lived replica. Keep hot quote/prediction
-  // state in memory instead of re-scanning large Turso tables every five
-  // minutes. A process restart simply causes one fresh persistence pass.
-  await ensurePersistenceIndexes();
+  // Prediction indexes belong to the database schema, not the write path.
+  // Avoid executing CREATE INDEX on every cold serverless worker.
 
   const eligiblePregameOpportunities = payload.opportunities.filter(
     (opportunity) =>
