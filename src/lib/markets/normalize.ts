@@ -118,6 +118,7 @@ const STAT_PATTERNS: Array<{
   statistic: string;
   regex: RegExp;
 }> = [
+  { family: "fantasy_points", statistic: "fantasy_points", regex: /\bKXNFLFFPTS\b/i },
   { family: "passing_yards", statistic: "passing_yards", regex: /pass(?:ing)?\s+yards?/i },
   { family: "passing_touchdowns", statistic: "passing_touchdowns", regex: /pass(?:ing)?\s+(?:tds?|touchdowns?)/i },
   { family: "passing_interceptions", statistic: "passing_interceptions", regex: /(?:pass(?:ing)?\s+)?\b(?:interceptions?|ints?)\b/i },
@@ -158,10 +159,10 @@ function findTeams(value: string) {
 
 function findThreshold(value: string) {
   const candidates = [
-    /(?:over|under|more than|fewer than|at least)\s+(-?\d+(?:\.5)?)/i,
-    /(-?\d+(?:\.5)?)\s*\+/,
-    /(?:line|spread|total|o\/u)\s*(?:of|:)?\s*(-?\d+(?:\.5)?)/i,
-    /([+-]\d+(?:\.5)?)/,
+    /(?:over|under|more than|fewer than|at least)\s+(-?\d+(?:\.\d+)?)/i,
+    /(-?\d+(?:\.\d+)?)\s*\+/,
+    /(?:line|spread|total|o\/u)\s*(?:of|:)?\s*(-?\d+(?:\.\d+)?)/i,
+    /([+-]\d+(?:\.\d+)?)/,
   ];
   for (const pattern of candidates) {
     const match = value.match(pattern);
@@ -200,7 +201,7 @@ function findSubject(value: string, family: MarketFamily, teams: string[]) {
     .replace(/will\s+/i, "")
     .split(/(?:\s+(?:over|under|to record|to have|at least|more than)\s+|\s+\d)/i)[0]
     ?.replace(/[?:-]+$/g, "")
-    .replace(/\b(?:record|have|get|finish with)\s*$/i, "")
+    .replace(/\b(?:record|score|have|get|finish with)\s*$/i, "")
     .trim();
 
   if (family === "longest_reception") {
@@ -239,8 +240,13 @@ export function normalizeMarket(market: ProviderMarket): CanonicalMarket | null 
   ]
     .filter(Boolean)
     .join(" ");
-  const contractText = `${market.marketTitle} ${market.outcomeLabel}`;
   const { family, statistic } = familyFrom(combined);
+  if (family === "fantasy_points" &&
+      (market.platform !== "kalshi" || !/^KXNFLFFPTS-/i.test(market.platformMarketId))) return null;
+  const fantasyLabel = family === "fantasy_points" &&
+    /^[A-Za-z].+?(?::|\s)\s*(?:over|under|more than|at least)\s+\d/i.test(market.outcomeLabel)
+      ? market.outcomeLabel : null;
+  const contractText = fantasyLabel ?? (market.marketTitle + " " + market.outcomeLabel);
   if (family === "other") return null;
   const tickerTeams = findTickerTeams(
     `${market.platformMarketId} ${market.eventTitle}`,
@@ -263,6 +269,7 @@ export function normalizeMarket(market: ProviderMarket): CanonicalMarket | null 
         : -rawThreshold
       : rawThreshold;
   const direction = findDirection(contractText);
+  if (family === "fantasy_points" && (threshold === null || threshold <= 0 || threshold > 100 || direction !== "over" || teams.length !== 2)) return null;
   const outcomeTeams = findTeams(market.outcomeLabel);
   const titleTeams = findTeams(market.marketTitle);
   const explicitSpreadTeams =

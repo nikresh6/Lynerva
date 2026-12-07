@@ -8,6 +8,7 @@ export const marketFamilies = [
   "passing_yards",
   "passing_touchdowns",
   "passing_interceptions",
+  "fantasy_points",
   "rushing_yards",
   "rushing_touchdowns",
   "receiving_yards",

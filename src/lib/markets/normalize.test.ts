@@ -310,3 +310,16 @@ describe("additional weekly player prop normalization", () => {
     });
   });
 });
+
+
+describe("Kalshi fantasy points", () => {
+  it("parses fractional points before component-stat words", () => {
+    expect(normalizeMarket(contract({
+      platformMarketId: "KXNFLFFPTS-26DEC07DALSEA-DALCLAMB88-17P6",
+      eventTitle: "KXNFLFFPTS-26DEC07DALSEA",
+      marketTitle: "CeeDee Lamb: Over 17.6",
+      outcomeLabel: "Yes",
+      resolutionRules: "Sleeper full PPR; passing interceptions and receiving yards count."
+    }))).toMatchObject({ family:"fantasy_points",statistic:"fantasy_points",subject:"CeeDee Lamb",direction:"over",threshold:17.6,matchup:"DAL-SEA" });
+  });
+});

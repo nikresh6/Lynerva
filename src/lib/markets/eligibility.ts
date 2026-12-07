@@ -48,6 +48,8 @@ export function isSingleLegNflProviderMarket(market: ProviderMarket) {
 export function isPricedOpportunity(market: MarketOpportunity) {
   return (
     market.canonical !== null &&
+    market.canonical.family !== "moneyline" &&
+    market.canonical.family !== "passing_interceptions" &&
     market.canonical.parseConfidence !== "low" &&
     market.recommendedSide !== null &&
     market.recommendedProbabilityBps !== null &&
@@ -100,6 +102,7 @@ export function isBuilderEligibleOpportunity(market: MarketOpportunity) {
 }
 
 export function isTopOpportunity(market: MarketOpportunity) {
+  if (market.canonical?.family === "moneyline" || market.canonical?.family === "passing_interceptions") return false;
   if (
     market.arbitrage?.classification === "arbitrage" &&
     hasExecutableYesPrice(market)

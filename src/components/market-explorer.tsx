@@ -354,7 +354,7 @@ export function MarketExplorer({
             <input
               value={filters.query}
               onChange={(event) => update("query", event.target.value)}
-              placeholder='Try "KC moneyline", "Mahomes pass yds", or "Chase over 80"…'
+              placeholder='Try "Chase fantasy points", "Mahomes pass yds", or "Chase over 80"…'
               className="h-10 w-full rounded-lg border bg-surface pl-9 pr-3 text-xs outline-none placeholder:text-faint focus:border-accent"
             />
           </label>
@@ -381,10 +381,9 @@ export function MarketExplorer({
             label="Market type"
           >
             <option value="all">All markets</option>
-            <option value="moneyline">Moneyline</option>
+            <option value="fantasy_points">Fantasy points (PPR)</option>
             <option value="passing_yards">Passing yards</option>
             <option value="passing_touchdowns">Passing TDs</option>
-            <option value="passing_interceptions">Interceptions</option>
             <option value="rushing_yards">Rushing yards</option>
             <option value="receiving_yards">Receiving yards</option>
             <option value="receptions">Receptions</option>

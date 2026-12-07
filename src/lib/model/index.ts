@@ -697,10 +697,16 @@ export async function estimateMarket(
     };
   }
 
+  if (canonical.family === "fantasy_points" && liveGame?.state === "in") {
+    return { probabilityBps: null, reliabilityBps: 0, version: MODEL_VERSION, evidence: emptyEvidence, factors: ["Live full-PPR scoring has not been validated."] };
+  }
   try {
     const [history, external, livePlayerState, pregameAvailability] =
       await Promise.all([
-        findPublicPlayerHistory(canonical.subject, canonical.statistic),
+        // Do not substitute nflverse standard fantasy scoring for Sleeper PPR.
+        canonical.family === "fantasy_points"
+          ? Promise.resolve({ playerName: null, values: [] as Awaited<ReturnType<typeof findPublicPlayerHistory>>["values"] })
+          : findPublicPlayerHistory(canonical.subject, canonical.statistic),
         getExternalProjectionConsensus(
           canonical,
           scheduleGame?.week ?? null,
@@ -759,7 +765,7 @@ export async function estimateMarket(
         hasExternalProjection: external.projection !== null,
         projectionSourceCount: external.points.length,
         minimumProjectionSources:
-          canonical.family === "longest_reception" ? 3 : 1,
+          canonical.family === "longest_reception" ? 3 : canonical.family === "fantasy_points" ? 2 : 1,
         historyCount: values.length,
       })
     ) {
@@ -1217,12 +1223,13 @@ export async function estimateMarket(
         (liveConditional ? 0.08 : 0) -
         injuryUncertaintyPenalty -
         pregameInjuryUncertaintyPenalty -
-        blowoutUncertaintyPenalty,
+        blowoutUncertaintyPenalty - (canonical.family === "fantasy_points" ? 0.12 : 0),
       0.30,
       liveConditional ? 0.92 : 0.88,
     );
 
     const factors = [
+      ...(canonical.family === "fantasy_points" ? ["Sleeper full-PPR; native Sleeper projections and reconstructed component stats. Rare events missing from sources are unmodeled. Variance is a conservative prior, not yet historically calibrated."] : []),
       ...(liveConditional && liveStat !== null
         ? [
             "Live player state: " +

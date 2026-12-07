@@ -49,11 +49,10 @@ const marketsResponseSchema = z.object({
 const marketResponseSchema = z.object({ market: marketSchema });
 
 const CORE_NFL_SERIES = [
-  "KXNFLGAME",
   "KXNFLTOTAL",
   "KXNFLPASSYDS",
   "KXNFLPASSTDS",
-  "KXNFLPASSINT",
+  "KXNFLFFPTS",
   "KXNFLRECYDS",
   "KXNFLREC",
   "KXNFLRSHYDS",

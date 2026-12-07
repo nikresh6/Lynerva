@@ -11,6 +11,7 @@ import { SubjectVisual } from "./subject-visual";
 import { usePlayerVisuals } from "./player-visuals";
 
 const FAMILY_LABEL: Record<string, string> = {
+  fantasy_points: "Fantasy Points (PPR)",
   passing_yards: "Passing Yards",
   passing_touchdowns: "Passing TDs",
   rushing_yards: "Rushing Yards",
@@ -36,7 +37,7 @@ function displayMarketTitle(market: MarketOpportunity) {
 
   if (
     canonical.threshold !== null &&
-    ["passing_yards","passing_touchdowns","rushing_yards","rushing_touchdowns","receiving_yards","receiving_touchdowns","receptions","longest_reception","touchdowns"].includes(canonical.family)
+    ["fantasy_points","passing_yards","passing_touchdowns","rushing_yards","rushing_touchdowns","receiving_yards","receiving_touchdowns","receptions","longest_reception","touchdowns"].includes(canonical.family)
   ) {
     if (
       ["touchdowns", "rushing_touchdowns", "receiving_touchdowns"].includes(
