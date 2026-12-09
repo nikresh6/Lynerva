@@ -69,12 +69,8 @@ jobs:
             kill $SERVER_PID || true
             exit 1
           }
-          node scripts/smoke-board.mjs || {
-            cat /tmp/lynerva-next.log
-            kill $SERVER_PID || true
-            exit 1
-          }
           kill $SERVER_PID || true
+          node scripts/smoke-board.mjs
 
   build_without_runtime_env:
     runs-on: ubuntu-latest
