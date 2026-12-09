@@ -3,6 +3,7 @@ import "server-only";
 import type { CanonicalMarket } from "@/lib/markets/types";
 import type { NflScheduleGame } from "@/lib/nfl/schedule-match";
 import { OpenMeteoProvider, type WeatherPoint } from "@/lib/weather";
+import { roofExposure } from "./context-normalize";
 
 const TEAM_COORDS: Record<string, { latitude: number; longitude: number }> = {
   ARI: { latitude: 33.5276, longitude: -112.2626 },
@@ -60,9 +61,11 @@ export interface GameWeatherContext {
   roof: string | null;
   indoor: boolean;
   weather: WeatherPoint | null;
+  exposure?: "sheltered" | "exposed" | "unknown";
+  observedAt?: string | null;
 }
 
-const forecastPromises = new Map<string, Promise<WeatherPoint | null>>();
+const forecastPromises = new Map<string, {at:number; promise:Promise<WeatherPoint|null>}>();
 
 function getForecast(homeTeam: string, kickoffAt: string) {
   const coords = TEAM_COORDS[homeTeam];
@@ -70,7 +73,8 @@ function getForecast(homeTeam: string, kickoffAt: string) {
 
   const key = `${homeTeam}:${kickoffAt.slice(0, 13)}`;
   const existing = forecastPromises.get(key);
-  if (existing) return existing;
+  if (existing && Date.now()-existing.at<15*60_000) return existing.promise;
+  for(const [k,v] of forecastPromises)if(Date.now()-v.at>=15*60_000)forecastPromises.delete(k);
 
   const task = new OpenMeteoProvider()
     .getForecast({
@@ -82,7 +86,7 @@ function getForecast(homeTeam: string, kickoffAt: string) {
       return null;
     });
 
-  forecastPromises.set(key, task);
+  forecastPromises.set(key, {at:Date.now(),promise:task});
   return task;
 }
 
@@ -109,17 +113,18 @@ export async function getGameWeatherContext(
 ): Promise<GameWeatherContext | null> {
   if (!canonical.matchup || !scheduleGame) return null;
 
-  const indoor = WEATHER_NEUTRAL_HOME_TEAMS.has(scheduleGame.homeTeam);
-  const weather = indoor
-    ? null
-    : await getForecast(scheduleGame.homeTeam, scheduleGame.kickoffAt);
+  const exposure=roofExposure(scheduleGame.roof);
+  const indoor=exposure==="sheltered";
+  // Never apply home-stadium weather at an unverified or neutral venue.
+  const verifiedHome=scheduleGame.venueLocation?.toLowerCase()==="home";
+  const weather=exposure==="exposed"&&verifiedHome?await getForecast(scheduleGame.homeTeam,scheduleGame.kickoffAt):null;
+  const observedAt=weather?new Date(forecastPromises.get(scheduleGame.homeTeam+":"+scheduleGame.kickoffAt.slice(0,13))?.at??Date.now()).toISOString():null;
 
   return {
     homeTeam: scheduleGame.homeTeam,
     awayTeam: scheduleGame.awayTeam,
     kickoffAt: scheduleGame.kickoffAt,
-    roof: indoor ? "indoor/retractable" : null,
-    indoor,
-    weather,
+    roof: scheduleGame.roof,
+    indoor,weather,exposure,observedAt,
   };
 }

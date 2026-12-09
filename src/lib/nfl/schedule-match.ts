@@ -11,6 +11,7 @@ export interface NflScheduleGame {
   awayTeam: string;
   stadium: string | null;
   roof: string | null;
+  venueLocation?: string | null;
 }
 
 const ELIGIBLE_SEASON_TYPES = new Set(["REG"]);

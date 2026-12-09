@@ -34,7 +34,7 @@ export async function readCollectionSchedule(now = Date.now()) {
   const available = count > 0 && Number.isFinite(latest) && latest <= now + 60_000 && now - latest <= 3 * DAY;
   if (!available) return { available: false, games: [] as NflScheduleGame[] };
   const rows = await db.execute(sql`
-    SELECT id, season, week, season_type, kickoff_at, home_team, away_team, stadium, roof
+    SELECT id, season, week, season_type, kickoff_at, home_team, away_team, stadium, roof, venue_location
     FROM nfl_games WHERE season=${season} AND season_type='REG'
       AND kickoff_at >= ${new Date(now - 2 * DAY).toISOString()}::timestamptz
       AND kickoff_at <= ${new Date(now + 10 * DAY).toISOString()}::timestamptz
@@ -48,7 +48,7 @@ export async function readCollectionSchedule(now = Date.now()) {
       gameId: String(row.id), season: Number(row.season), week: row.week == null ? null : Number(row.week),
       seasonType: String(row.season_type), gameday: gameDate(kickoff), kickoffAt: kickoff.toISOString(),
       homeTeam: String(row.home_team), awayTeam: String(row.away_team),
-      stadium: row.stadium == null ? null : String(row.stadium), roof: row.roof == null ? null : String(row.roof),
+      stadium: row.stadium == null ? null : String(row.stadium), roof: row.roof == null ? null : String(row.roof), venueLocation: row.venue_location == null ? null : String(row.venue_location),
     }];
   });
   return { available: true, games };

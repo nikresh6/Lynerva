@@ -70,7 +70,8 @@ export class OpenMeteoProvider implements WeatherProvider {
         distance = currentDistance;
       }
     }
-    if (closest < 0) return null;
+    if (closest < 0 || distance > 60 * 60_000) return null;
+    if ([payload.hourly.temperature_2m[closest],payload.hourly.wind_speed_10m[closest],payload.hourly.precipitation_probability[closest],payload.hourly.weather_code[closest]].some(v=>!Number.isFinite(v))) return null;
     const windMph = payload.hourly.wind_speed_10m[closest] ?? 0;
     const precipitationProbability =
       payload.hourly.precipitation_probability[closest] ?? 0;

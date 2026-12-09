@@ -5,6 +5,7 @@ export type ModelObservation = {
   prePriceProbabilityBps: number | null;
   prePriceFactorCount: number;
   revision: string;
+  contextObservationId?: string | null;
 };
 export function recoverModelObservation(previous: MarketOpportunity | undefined, canonical: CanonicalMarket, kickoffAt: string, revision: string, now: number, maxAgeMs: number): { estimate: ModelEstimate; observation: ModelObservation } | null {
   const observation = previous?.modelObservation;

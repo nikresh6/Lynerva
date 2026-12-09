@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 export interface PlayerVisual {
   imageUrl: string | null;
@@ -14,6 +15,7 @@ export interface TeamRosterPlayer extends PlayerVisual {
 type RosterPlayer = TeamRosterPlayer;
 
 let rosterPromise: Promise<Map<string, RosterPlayer>> | null = null;
+let rosterAt=0;
 
 function normalizePerson(value: string) {
   return value
@@ -53,10 +55,11 @@ function parseCsvLine(line: string) {
 }
 
 async function loadRoster() {
-  const season = new Date().getUTCFullYear();
+  const now=new Date();
+  const season = now.getUTCMonth()<6?now.getUTCFullYear()-1:now.getUTCFullYear();
   const url =
     `https://github.com/nflverse/nflverse-data/releases/download/rosters/roster_${season}.csv`;
-  const response = await fetch(url, {
+  const response = await trackedFetch(url, {
     next: { revalidate: 60 * 60 * 24 },
     signal: AbortSignal.timeout(2_500),
   });
@@ -118,7 +121,8 @@ async function loadRoster() {
 }
 
 async function rosterMap() {
-  if (!rosterPromise) {
+  if (!rosterPromise || Date.now()-rosterAt>=24*3600000) {
+    rosterAt=Date.now();
     rosterPromise = loadRoster().catch((error) => {
       rosterPromise = null;
       throw error;

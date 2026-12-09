@@ -119,6 +119,11 @@ export const nflGames = pgTable(
     stadium: text("stadium"),
     roof: text("roof"),
     surface: text("surface"),
+    venueLocation: text("venue_location"),
+    homeCoach: text("home_coach"),
+    awayCoach: text("away_coach"),
+    observedTemperatureF: doublePrecision("observed_temperature_f"),
+    observedWindMph: doublePrecision("observed_wind_mph"),
     espnEventId: text("espn_event_id"),
     createdAt,
     updatedAt,
@@ -625,3 +630,15 @@ export const operationalJobRuns = pgTable("operational_job_runs", {
   primaryKey({ columns: [table.job, table.slot] }),
   index("operational_job_runs_started_idx").on(table.startedAt),
 ]);
+
+export const nflContextObservations = pgTable("nfl_context_observations", {
+ id:text("id").primaryKey(),gameId:text("game_id").notNull(),
+ kickoffAt:timestamp("kickoff_at",{withTimezone:true,mode:"date"}).notNull(),
+ capturedAt:timestamp("captured_at",{withTimezone:true,mode:"date"}).notNull(),
+ payload:jsonb("payload").notNull(),
+},t=>[index("nfl_context_game_time_idx").on(t.gameId,t.capturedAt)]);
+export const nflContextDaily = pgTable("nfl_context_daily",{
+ id:text("id").primaryKey(),season:integer("season").notNull(),
+ capturedAt:timestamp("captured_at",{withTimezone:true,mode:"date"}).notNull(),
+ payload:jsonb("payload").notNull(),
+});

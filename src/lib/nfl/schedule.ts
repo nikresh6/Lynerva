@@ -116,6 +116,7 @@ export async function loadNflSchedule(): Promise<NflScheduleGame[]> {
         awayTeam: row.away_team,
         stadium: row.stadium || null,
         roof: row.roof || null,
+        venueLocation: row.location || null,
       });
     }
     return games;

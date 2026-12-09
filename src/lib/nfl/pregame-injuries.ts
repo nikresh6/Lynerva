@@ -77,7 +77,7 @@ const espnLeagueInjurySchema = z
           })
           .passthrough(),
       )
-      .default([]),
+      ,
   })
   .passthrough();
 
@@ -102,6 +102,8 @@ let espnLeagueInjuryCache:
       byName: Map<string, EspnLeagueInjuryItem>;
     }
   | null = null;
+let leagueRows: {team:string;player:string;status:string|null}[] = [];
+let leagueAttemptAt=0;
 let espnLeagueInjuryInflight:
   | Promise<Map<string, EspnLeagueInjuryItem>>
   | null = null;
@@ -154,6 +156,8 @@ async function loadEspnLeagueInjuries() {
     return espnLeagueInjuryCache.byName;
   }
   if (espnLeagueInjuryInflight) return espnLeagueInjuryInflight;
+  if(Date.now()-leagueAttemptAt<60_000)return espnLeagueInjuryCache?.byName??new Map<string,EspnLeagueInjuryItem>();
+  leagueAttemptAt=Date.now();
 
   espnLeagueInjuryInflight = (async () => {
     const response = await trackedFetch(
@@ -177,14 +181,18 @@ async function loadEspnLeagueInjuries() {
     }
 
     const byName = new Map<string, EspnLeagueInjuryItem>();
+    const nextRows:typeof leagueRows=[];
     for (const group of parsed.data.injuries) {
       for (const injury of group.injuries) {
         const name = normalizePerson(espnLeagueInjuryName(injury));
         if (!name) continue;
         byName.set(name, injury);
+        const team=group.team?.abbreviation;
+        if(team)nextRows.push({team,player:espnLeagueInjuryName(injury),status:injury.status??injury.type?.description??null});
       }
     }
 
+    leagueRows=nextRows;
     espnLeagueInjuryCache = { storedAt: Date.now(), byName };
     return byName;
   })()
@@ -406,4 +414,10 @@ export function getPregamePlayerAvailability(input: {
   });
   promise.catch(() => availabilityCache.delete(key));
   return promise;
+}
+
+export async function collectLeagueInjuryObservation(){
+ await loadEspnLeagueInjuries();
+ const at=espnLeagueInjuryCache?.storedAt??0;
+ return {status:at&&Date.now()-at<60_000?"available":"unavailable",observedAt:at?new Date(at).toISOString():null,rows:at&&Date.now()-at<60_000?leagueRows:[]};
 }

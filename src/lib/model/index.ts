@@ -36,7 +36,7 @@ import {
 } from "./moneyline-weighting";
 import { selfCalibrateProbability } from "./self-learning";
 import { weatherProbabilityAdjustment } from "./weather-adjustment";
-import { getGameWeather } from "@/lib/weather";
+import { getGameWeatherContext } from "@/lib/nfl/game-context";
 import type {
   CanonicalMarket,
   HistoricalEvidence,
@@ -1115,17 +1115,9 @@ export async function estimateMarket(
           )
         : null;
 
-    const indoor = Boolean(
-      scheduleGame?.roof &&
-      /dome|closed|indoor/i.test(scheduleGame.roof),
-    );
-    const weather =
-      scheduleGame && !indoor
-        ? await getGameWeather({
-            stadium: scheduleGame.stadium,
-            kickoffAt: scheduleGame.kickoffAt,
-          })
-        : null;
+    const weatherContext = await getGameWeatherContext(canonical,scheduleGame);
+    const indoor = weatherContext?.indoor ?? false;
+    const weather = weatherContext?.weather ?? null;
     const weatherAdjustment = weatherProbabilityAdjustment({
       family: canonical.family,
       direction: canonical.direction,

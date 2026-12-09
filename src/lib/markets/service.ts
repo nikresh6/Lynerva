@@ -9,6 +9,7 @@ import { getDb } from "@/db";
 import { acquireJobLease } from "@/lib/background/job-lease";
 import { recoverModelObservation, type ModelObservation } from "./model-observation";
 import { BOARD_CACHE_ID, compactBoardPayload } from "./board-read-model";
+import { collectGameContexts, contextKey } from "@/lib/nfl/context-observations";
 
 import { fetchKalshiNflMarkets } from "@/lib/kalshi";
 import { estimateMarket } from "@/lib/model";
@@ -623,6 +624,8 @@ async function computeMarketOpportunities(
   // hundreds of contracts, and request-time injury/projection enrichment can
   // otherwise create enough simultaneous fetch/JSON work to exhaust the V8
   // heap and restart the Railway process.
+  const uniqueGames=[...new Map(modeled.flatMap(item=>item.scheduleGame?[[contextKey(item.scheduleGame),item.scheduleGame] as const]:[])).values()];
+  const contextIds=options.pregameSchedule&&!options.quoteOnly?await collectGameContexts(uniqueGames).catch(()=>new Map<string,string>()):new Map<string,string>();
   const models = await mapWithConcurrency(
     modeled,
     12,
@@ -661,6 +664,7 @@ async function computeMarketOpportunities(
         prePriceProbabilityBps: estimate.probabilityBps,
         prePriceFactorCount: estimate.factors.length,
         revision: OBSERVATION_REVISION,
+        contextObservationId: item.scheduleGame ? contextIds.get(contextKey(item.scheduleGame))??null : null,
       };
       return { estimate, observation };
     },

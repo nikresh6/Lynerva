@@ -215,73 +215,16 @@ interface WeatherPayload {
 }
 
 function WeatherCard({ market }: { market: MarketOpportunity }) {
-  const [weather, setWeather] = useState<WeatherPayload | null>(null);
-  const matchup = market.canonical?.matchup;
-  const canLoad = Boolean(matchup && market.canonical);
-  const [loading, setLoading] = useState(canLoad);
-
-  useEffect(() => {
-    if (!matchup || !market.canonical) return;
-
-    const controller = new AbortController();
-    const params = new URLSearchParams({
-      matchup,
-      family: market.canonical.family,
-      direction: market.canonical.direction,
-      side: market.recommendedSide ?? "yes",
-    });
-
-    const timer = window.setTimeout(() => controller.abort(), 2_500);
-    fetch(`/api/bet-lab?${params.toString()}`, { signal: controller.signal })
-      .then((response) => (response.ok ? response.json() : Promise.reject()))
-      .then((payload: WeatherPayload) => setWeather(payload))
-      .catch(() => setWeather({ available: false, message: "Weather is unavailable right now." }))
-      .finally(() => {
-        window.clearTimeout(timer);
-        setLoading(false);
-      });
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [market, matchup]);
-
-  return (
-    <section className="rounded-2xl border bg-background p-4">
-      <div className="flex items-center gap-2">
-        <CloudSun size={16} />
-        <h3 className="text-sm font-semibold">Game-day weather</h3>
-      </div>
-
-      {loading ? (
-        <p className="mt-3 text-xs text-muted">Checking the forecast…</p>
-      ) : !weather?.available ? (
-        <p className="mt-3 text-xs text-muted">{weather?.message ?? "Forecast unavailable."}</p>
-      ) : (
-        <>
-          <div className="mt-4 grid grid-cols-3 gap-3">
-            <Metric label="Conditions" value={weather.condition ?? "—"} />
-            <Metric label="Temperature" value={weather.temperatureF === null || weather.temperatureF === undefined ? "—" : `${Math.round(weather.temperatureF)}°F`} />
-            <Metric label="Wind / rain" value={weather.indoor ? "Indoor" : `${Math.round(weather.windMph ?? 0)} mph · ${Math.round(weather.rainChance ?? 0)}%`} />
-          </div>
-          {weather.impact ? (
-            <div className={cn(
-              "mt-4 rounded-xl border p-3",
-              weather.impact.tone === "positive"
-                ? "bg-positive-bg text-positive"
-                : weather.impact.tone === "negative"
-                  ? "bg-negative-bg text-negative"
-                  : "bg-surface-raised text-muted",
-            )}>
-              <div className="text-xs font-semibold">{weather.impact.label}</div>
-              <div className="mt-1 text-[11px] leading-5">{weather.impact.detail}</div>
-            </div>
-          ) : null}
-        </>
-      )}
-    </section>
-  );
+ const id=market.modelObservation?.contextObservationId;
+ type Context={capturedAt:string;weather:{status:string;data:{indoor:boolean;weather:{temperatureF:number;windMph:number;precipitationProbability:number}|null;exposure:string}|null};daily:{depthStatus:string;snapStatus:string;depthCount:number;snapCount:number;observedAt:string|null};injury:{status:string;count:number;observedAt:string|null};history:{status:string;count:number}};
+ const [data,setData]=useState<Context|null>(null),[loading,setLoading]=useState(Boolean(id));
+ useEffect(()=>{if(!id)return;const controller=new AbortController();fetch("/api/context?"+new URLSearchParams({id}),{signal:controller.signal}).then(r=>r.ok?r.json():Promise.reject()).then(v=>{if(!controller.signal.aborted)setData(v);}).catch(()=>undefined).finally(()=>{if(!controller.signal.aborted)setLoading(false);});return()=>controller.abort();},[id]);
+ const weather=data?.weather.data?.weather;
+ return <section className="rounded-2xl border bg-background p-4"><h3 className="flex items-center gap-2 text-sm font-semibold"><CloudSun size={16}/> Pregame context</h3>
+ {loading?<p className="mt-3 text-xs text-muted">Reading saved observation…</p>:!data?<p className="mt-3 text-xs text-muted">No timestamped context observation for this model.</p>:<><p className="mt-2 text-xs text-muted">Captured {new Date(data.capturedAt).toLocaleString()}. Research evidence, not an additional model adjustment.</p>
+ <div className="mt-4 grid grid-cols-3 gap-3"><Metric label="Exposure" value={data.weather.data?.exposure??"Unknown"}/><Metric label="Temperature" value={weather?Math.round(weather.temperatureF)+"°F":"Unavailable"}/><Metric label="Wind / rain" value={weather?Math.round(weather.windMph)+" mph · "+Math.round(weather.precipitationProbability)+"%":"Unavailable"}/></div>
+ <div className="mt-4 space-y-2 border-t pt-3 text-xs text-muted">{[["Injury feed",data.injury.status+" · "+data.injury.count+" reports"],["Depth chart",data.daily.depthStatus+" · "+data.daily.depthCount+" records"],["Snap history",data.daily.snapStatus+" · "+data.daily.snapCount+" records"],["Past utilization",data.history.status+" · "+data.history.count+" rows"],["Coaching intentions","Unverified"]].map(([name,value])=><div key={name} className="flex justify-between gap-3"><span>{name}</span><span className="text-right">{value}</span></div>)}</div><p className="mt-3 text-[10px] text-muted">Missing reports do not imply a healthy roster. Future game plans are unknown.</p></>}
+ </section>;
 }
 
 function LiveCheckpoint({ market }: { market: MarketOpportunity }) {

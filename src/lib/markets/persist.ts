@@ -637,6 +637,7 @@ async function persistMarketsInner(payload: MarketsPayload, options: { snapshotO
         features: {
           quoteObservedAt: opportunity.updatedAt,
           modelObservedAt: opportunity.modelObservation?.capturedAt ?? null,
+          contextObservationId: opportunity.modelObservation?.contextObservationId ?? null,
           collectionKind: payload.collectionKind ?? null,
           threshold: opportunity.canonical?.threshold ?? null,
           recommendedSide: opportunity.recommendedSide,

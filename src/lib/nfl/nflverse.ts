@@ -1,5 +1,6 @@
 import "server-only";
 import { easternKickoff } from "./schedule";
+import { refreshDailyContext } from "./context-daily";
 import { withJobTelemetry } from "@/lib/operations/job-telemetry";
 import { trackedFetch } from "@/lib/operations/metrics";
 
@@ -119,6 +120,10 @@ export async function ingestNflverseSeason(season: number) {
         stadium: row.stadium || null,
         roof: row.roof || null,
         surface: row.surface || null,
+        venueLocation: row.location || null,
+        homeCoach: row.home_coach || null, awayCoach: row.away_coach || null,
+        observedTemperatureF: row.result ? numberOrNull(row.temp) : null,
+        observedWindMph: row.result ? numberOrNull(row.wind) : null,
       });
     gamesStored += 1;
   }
@@ -179,7 +184,7 @@ export async function ingestNflverseSeason(season: number) {
       set: { homeScore: sql.raw("excluded.home_score"),
         awayScore: sql.raw("excluded.away_score"),
         status: sql.raw("excluded.status"),
-        kickoffAt: sql.raw("excluded.kickoff_at") },
+        kickoffAt: sql.raw("excluded.kickoff_at"), stadium: sql.raw("excluded.stadium"), roof: sql.raw("excluded.roof"), surface: sql.raw("excluded.surface"), venueLocation: sql.raw("excluded.venue_location"), homeCoach: sql.raw("excluded.home_coach"), awayCoach: sql.raw("excluded.away_coach"), observedTemperatureF: sql.raw("excluded.observed_temperature_f"), observedWindMph: sql.raw("excluded.observed_wind_mph"), updatedAt: new Date() },
     });
   }
   const players = [...playerRows.values()];
@@ -250,7 +255,11 @@ export async function refreshNflHistoryIfDue(season: number) {
   const lease = await acquireJobLease(`nflverse:${season}`, 24 * 60 * 60);
   if (!lease) return { skipped: true };
   try {
-    return await withJobTelemetry("nflverse-ingest", () => ingestNflverseSeason(season));
+    return await withJobTelemetry("nflverse-ingest", async () => {
+      const result=await ingestNflverseSeason(season);
+      const context=await refreshDailyContext(season).catch(()=>({status:"unavailable"}));
+      return {...result,context};
+    });
   } catch (error) {
     // Preserve the daily attempt cap even after provider failure.
     throw error;
