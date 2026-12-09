@@ -6,6 +6,7 @@ import {metricCount,metricMemory} from "@/lib/operations/metrics";
 import {SNAPSHOT_RETENTION_MS,snapshotMetadata} from "./snapshot-policy";
 import {BOARD_CACHE_ID,compactBoardPayload} from "./board-read-model";
 import type {MarketsPayload} from "./service";
+import {selectObservedRows} from "./archive-policy";
 export let warmSnapshot: { payload: MarketsPayload; storedAt: number } | null = null;
 
 // Cold Vercel workers read the same recent, non-empty PostgreSQL snapshot.
@@ -111,11 +112,8 @@ function emptySnapshot(maxAgeMs = 10 * 60_000): MarketsPayload {
 export function observedPayload(payload: MarketsPayload, storedAt: number, maxAgeMs: number, includeArchived = false): MarketsPayload {
   const snapshot = snapshotMetadata(payload.fetchedAt, storedAt, maxAgeMs, Date.now(), Boolean(payload.stale));
   const now = Date.now();
-  const visible = snapshot.status !== "unavailable" && (includeArchived || snapshot.eligible);
-  // Old cache rows without a proven kickoff are not current pregame evidence.
-  const opportunities = visible ? payload.opportunities.filter(row => !row.isLive &&
-    !!row.scheduledKickoffAt && Date.parse(row.scheduledKickoffAt) > now) : [];
-  return { ...payload, stale: !snapshot.eligible, snapshot, opportunities };
+  const selection=snapshot.status==="unavailable"?{rows:[],archived:true}:selectObservedRows(payload.opportunities,snapshot.eligible,includeArchived,now);
+  return {...payload,stale:!snapshot.eligible||selection.archived,snapshot:selection.archived?{...snapshot,eligible:false,status:snapshot.status==="fresh"?"stale":snapshot.status}:snapshot,opportunities:selection.rows};
 }
 
 

@@ -45,6 +45,12 @@ jobs:
           npm run db:push:ci
           npm run db:migrate:operations
           npm run db:migrate:operations
+      - name: Verify standalone research worker imports and database schema
+        env:
+          HUDDLEMARK_WORKER_ENABLED: "true"
+          USE_MARKET_FIXTURES: "false"
+          NODE_OPTIONS: "--conditions=react-server"
+        run: npx --no-install tsx scripts/run-research-worker.ts check
       - name: Verify auth and real live NFL data
         env:
           USE_MARKET_FIXTURES: "false"

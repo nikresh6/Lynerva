@@ -518,8 +518,8 @@ export function MarketExplorer({
       </div>
 
       <FeedStatus data={board} />
-      {!forceStatus && starsUnavailable ? <p className="mb-3 text-xs text-warning">Results watchlist refresh delayed. Any remaining stars are from the last successful refresh.</p> : null}
-      {!forceStatus ? (
+      {!board.stale && !forceStatus && starsUnavailable ? <p className="mb-3 text-xs text-warning">Results watchlist refresh delayed. Any remaining stars are from the last successful refresh.</p> : null}
+      {!board.stale && !forceStatus ? (
         <div className="mb-4 flex min-w-0 flex-col gap-3 rounded-xl border bg-surface/70 p-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4">
           <div className="flex min-w-0 items-center gap-2.5">
             <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-amber-500/10 text-amber-500">
@@ -563,10 +563,9 @@ export function MarketExplorer({
       ) : null}
 
       {board.stale && board.snapshot && !loading ? (
-        <section className="hm-panel">
-          <h2 className="hm-h2">Saved research snapshot</h2>
-          <p className="mt-1 text-xs text-muted">{board.snapshot.asOf ? "Captured " + new Date(board.snapshot.asOf).toLocaleString() + ". " : "No verified observation yet. "}The next scheduled collection runs independently. Saved observations are not current quotes.</p><Link href="/results" prefetch={false} className="mt-3 inline-block text-xs font-semibold text-accent">View verified historical results</Link>
-          {visible.length ? <div className="mt-3 divide-y">{visible.map(m => <div key={m.platformMarketId + ":" + (m.recommendedSide ?? "")} className="grid grid-cols-[1fr_auto] gap-3 py-3 text-xs"><div><p className="font-medium">{m.canonical?.subject ?? m.marketTitle}</p><p className="text-muted">{m.marketTitle}</p></div><div className="text-right tabular-nums text-muted"><p>{m.executablePriceBps == null ? "Unavailable" : (m.executablePriceBps / 100).toFixed(1) + "¢ saved"}</p><p>{m.modelObservation?.capturedAt ? "Model " + relativeTime(m.modelObservation.capturedAt) : "Historical model"}</p></div></div>)}</div> : <p className="mt-3 text-xs text-muted">No saved upcoming observations for these filters.</p>}
+        <section className="space-y-3">
+          <div className="border-y py-3 flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold text-sm">Archived forecasts</p><p className="mt-1 text-xs text-muted">{board.snapshot.asOf?"Captured "+new Date(board.snapshot.asOf).toLocaleString()+". ":"No saved capture. "}Collection delayed. These are historical observations, not active market prices or ratings.</p></div><button type="button" className="hm-button" onClick={()=>void refresh()} disabled={refreshing}>Check saved data</button></div>
+          {visible.length?<div className="divide-y">{visible.map(m=><div key={m.platformMarketId+":"+(m.platformOutcomeId??"")+":"+(m.recommendedSide??"")} className="flex items-center gap-3 py-3"><div className="min-w-0 flex-1"><p className="font-semibold text-sm">{m.canonical?.subject??m.marketTitle}</p><p className="text-xs text-muted mt-1">{m.marketTitle} · {m.canonical?.matchup??"Matchup unknown"}</p></div><div className="text-right shrink-0"><p className="text-sm font-semibold tabular-nums">{m.recommendedProbabilityBps==null?"N/A":(m.recommendedProbabilityBps/100).toFixed(1)+"%"}</p><p className="text-[11px] text-muted">Saved estimate</p></div><div className="w-16 text-right shrink-0"><p className="font-semibold text-sm tabular-nums">{m.lynervaScore??"N/A"}</p><p className="text-[11px] text-muted">Old score</p></div></div>)}</div>:<div className="py-5 text-sm text-muted">No archived observations match these filters. <Link href="/results" prefetch={false} className="text-accent font-semibold">View historical results</Link></div>}
         </section>
       ) : opportunities.length === 0 &&
       (loading || refreshing || Boolean(error)) ? (

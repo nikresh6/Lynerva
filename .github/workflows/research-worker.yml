@@ -1,0 +1,31 @@
+name: Huddlemark research worker
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: huddlemark-production-research-worker
+  cancel-in-progress: false
+jobs:
+  research:
+    if: vars.HUDDLEMARK_WORKER_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      HUDDLEMARK_WORKER_ENABLED: 'true'
+      DATABASE_URL: ${{ secrets.HUDDLEMARK_WORKER_DATABASE_URL }}
+      PUSH_VAPID_PUBLIC_KEY: ${{ secrets.PUSH_VAPID_PUBLIC_KEY }}
+      PUSH_VAPID_PRIVATE_KEY: ${{ secrets.PUSH_VAPID_PRIVATE_KEY }}
+      PUSH_VAPID_SUBJECT: ${{ secrets.PUSH_VAPID_SUBJECT }}
+      NODE_OPTIONS: --conditions=react-server --max-old-space-size=1536
+      USE_MARKET_FIXTURES: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install tsx scripts/run-research-worker.ts tick

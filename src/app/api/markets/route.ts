@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { getBoardMarketOpportunities, getMarketSnapshotSummary } from "@/lib/markets/snapshot-store";
 import { isPricedOpportunity } from "@/lib/markets/eligibility";
+import {isInspectableOpportunity} from "@/lib/markets/archive-policy";
 import type { MarketOpportunity } from "@/lib/markets/types";
 import { expandOverUnderSides } from "@/lib/markets/client-payload";
 import { groupKey, normalizedBoardQuery, selectBoard } from "@/lib/markets/board-read-model";
@@ -65,8 +66,9 @@ async function readBoard(request: Request) {
   if (hit) return cachedResponse(request, hit, Boolean(payload.stale), live);
 
   const rated = payload.opportunities.filter(market => market.model.probabilityBps !== null);
-  const priced = rated.filter(isPricedOpportunity);
-  const expanded = priced.flatMap(market => {
+  const priced = rated.filter(payload.stale&&board?isInspectableOpportunity:isPricedOpportunity);
+  // Preserve the captured side and original score in historical mode.
+  const expanded = payload.stale&&board?priced:priced.flatMap(market => {
     const existing = board ? expandedRows.get(market) : undefined;
     if (existing) return existing;
     const rows = expandOverUnderSides(market, Date.parse(payload.fetchedAt)).filter(isPricedOpportunity);

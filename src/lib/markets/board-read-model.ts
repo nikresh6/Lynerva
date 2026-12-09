@@ -2,6 +2,7 @@ import type { MarketOpportunity } from "./types";
 import type { MarketsPayload } from "./service";
 import { filterAndSortMarkets, parseMarketFilters } from "./filters";
 import { isPricedOpportunity } from "./eligibility";
+import {isInspectableOpportunity} from "./archive-policy";
 import { marketMatchesSearchIntent, parseMarketSearchQuery } from "./search";
 import { resultsPickKey } from "@/lib/model/results-pick-key";
 
@@ -56,7 +57,7 @@ export function selectBoard(rows: MarketOpportunity[], params: URLSearchParams, 
   const browse = f.family==="moneyline" || Boolean(intent.normalized) || Boolean(game);
   const scoped = rows.filter(m => (!game || matchup(m.canonical?.matchup ?? "")===game) &&
     (f.status==="all" || (f.status==="live")===m.isLive));
-  const filtered = scoped.filter(m=> isPricedOpportunity(m) &&
+  const filtered = scoped.filter(m=> (stale?isInspectableOpportunity(m):isPricedOpportunity(m)) &&
     (starred ? stars.has(starKey(m)) : stale || browse || (m.edgeBps ?? 0)>0) &&
     (!intent.normalized || marketMatchesSearchIntent(m,intent,roster)));
   const groups = new Map<string,MarketOpportunity[]>();
