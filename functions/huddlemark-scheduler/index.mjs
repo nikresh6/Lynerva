@@ -24,18 +24,20 @@ export default {
       });
       if (!reply.ok) {
         console.error("[huddlemark-scheduler] failed", route, reply.status, reply.headers.get("x-vercel-error") ?? "no-platform-code");
-        return Response.json({ ok: false, job: route, status: reply.status }, { status: 502 });
+        // Acknowledge the trigger, not the failed upstream job. The next
+        // scheduled heartbeat retries at the existing cadence, not a retry storm.
+        return Response.json({ ok: false, job: route, status: reply.status, retry: "next-scheduled-tick" });
       }
       const result = await reply.json();
       if((path==="/markets"||path==="/scorecards")&&(reply.status!==202||result.accepted!==true)){
         console.error("[huddlemark-scheduler] unexpected acknowledgment",route,reply.status);
-        return Response.json({ok:false,job:route,status:reply.status},{status:502});
+        return Response.json({ok:false,job:route,status:reply.status,retry:"next-scheduled-tick"});
       }
       console.info("[huddlemark-scheduler] dispatch acknowledged", route, reply.status, result.accepted ?? null);
       return Response.json({ ok: true, job: route, status: reply.status });
     } catch (error) {
       console.error("[huddlemark-scheduler] failed", route, String(error));
-      return Response.json({ ok: false, job: route }, { status: 502 });
+      return Response.json({ ok: false, job: route, retry: "next-scheduled-tick" });
     }
   },
 };

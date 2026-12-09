@@ -1,6 +1,3 @@
-import { withJobTelemetry } from "@/lib/operations/job-telemetry";
-import { acquireJobLease } from "@/lib/background/job-lease";
-import { gradeFinalEspnGames } from "@/lib/background/railway-scheduler";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -8,9 +5,10 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
-  if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
+  if (process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true" || !secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
+  const [{acquireJobLease},{withJobTelemetry},{gradeFinalEspnGames}]=await Promise.all([import("@/lib/background/job-lease"),import("@/lib/operations/job-telemetry"),import("@/lib/background/railway-scheduler")]);
   const lease = await acquireJobLease("source-grading", 600);
   if (!lease) return Response.json({ ok: true, skipped: "already running or recently graded" });
   try {

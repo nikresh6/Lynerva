@@ -69,6 +69,7 @@ async function readShortlist() {
 }
 
 export async function GET() {
+  if(process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true")return Response.json({week:null,expectedPicks:15,starred:[],stale:true,generatedAt:new Date().toISOString()},{headers:{"Cache-Control":"public,max-age=60"}});
   try {
     if (!cached || Date.now() - cached.at >= 30_000) {
       if (!pending) pending = readShortlist().then(body => {

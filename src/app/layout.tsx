@@ -37,15 +37,17 @@ try {
 `;
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const readOnlyPreview=process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true";
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
         <Script id="lynerva-theme" strategy="beforeInteractive">
           {themeScript}
         </Script>
-        <PwaRegistration />
+        {!readOnlyPreview?<PwaRegistration />:null}
         <MarketDataProvider>
-          <SiteHeader />
+          <SiteHeader readOnlyPreview={readOnlyPreview}/>
+          {readOnlyPreview?<div role="status" className="border-b bg-surface px-4 py-2 text-center text-xs text-muted">Read-only preview · copied public research snapshots. Private accounts and scheduled collection are disabled.</div>:null}
           <main className="mx-auto w-full max-w-[1480px] px-3 pb-24 pt-5 sm:px-6 sm:pb-12 sm:pt-8 lg:px-8">
             {children}
           </main>

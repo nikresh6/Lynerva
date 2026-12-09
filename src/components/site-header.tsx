@@ -32,7 +32,7 @@ const mobileLinks = desktopLinks.filter(
   ([, href]) => href !== "/sources",
 );
 
-export function SiteHeader() {
+export function SiteHeader({readOnlyPreview=false}:{readOnlyPreview?:boolean}={}) {
   const pathname = usePathname();
   const tickerGames = useTickerGames(2200);
 
@@ -94,7 +94,7 @@ export function SiteHeader() {
             </Link>
             <Link href="/app-settings" prefetch={false} aria-label="Install app and notifications" title="App and notifications" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface"><Bell className="size-4" /></Link>
             <ThemeToggle />
-            <AccountMenu />
+            {!readOnlyPreview?<AccountMenu />:null}
           </div>
           </div>
         </div>
