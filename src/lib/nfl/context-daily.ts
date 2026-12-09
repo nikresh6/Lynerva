@@ -1,8 +1,10 @@
 import "server-only";
 import { sql } from "drizzle-orm";
+import { Readable } from "node:stream";
+import { createGunzip } from "node:zlib";
 import { getDb } from "@/db";
 import { trackedFetch,metricCount } from "@/lib/operations/metrics";
-import { parseContextCsv,depthRows,snapRows,type DepthRow,type SnapRow } from "./context-normalize";
+import { parseContextCsv,contextCsvRows,DepthAccumulator,snapRows,type DepthRow,type SnapRow } from "./context-normalize";
 const root="https://github.com/nflverse/nflverse-data/releases/download/";
 export type DailyContext={capturedAt:string;depth:{status:string;rows:DepthRow[]};snaps:{status:string;rows:SnapRow[]};history:{status:string;rows:Record<string,unknown>[]}};
 async function csv(url:string,maxBytes:number){
@@ -13,12 +15,26 @@ async function csv(url:string,maxBytes:number){
  finally{await reader.cancel().catch(()=>undefined);}
  return parseContextCsv(text);
 }
+async function readDepth(season:number,now:number){
+ const url=root+"depth_charts/depth_charts_"+season+".csv.gz";
+ const reply=await trackedFetch(url,{cache:"no-store",signal:AbortSignal.timeout(90_000)});
+ if(!reply.ok||!reply.body)throw Error("Depth release unavailable");
+ const reader=reply.body.getReader();
+ async function* compressed(){let size=0;try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>32*1024*1024)throw Error("Depth compressed budget");yield Buffer.from(value);}}finally{await reader.cancel().catch(()=>undefined);}}
+ const source=Readable.from(compressed()), gunzip=createGunzip();
+ source.on("error",error=>gunzip.destroy(error));
+ source.pipe(gunzip);
+ async function* text(){const decoder=new TextDecoder();let size=0;for await(const raw of gunzip){const chunk=Buffer.isBuffer(raw)?raw:Buffer.from(raw);size+=chunk.length;if(size>192*1024*1024)throw Error("Depth expansion budget");yield decoder.decode(chunk,{stream:true});}yield decoder.decode();}
+ const accumulator=new DepthAccumulator(now);let valid=false;
+ try{for await(const row of contextCsvRows(text())){if(!valid){if(!("dt" in row)||!("pos_rank" in row)||!("team" in row))throw Error("Depth schema changed");valid=true;}accumulator.add(row);}return accumulator.rows();}
+ finally{source.destroy();gunzip.destroy();await reader.cancel().catch(()=>undefined);}
+}
 export async function refreshDailyContext(season:number){
  const db=getDb(), now=Date.now();
  const completed=await db.execute(sql`SELECT id FROM nfl_games WHERE season=${season} AND season_type='REG' AND status='final' AND kickoff_at < now()-interval '3 hours'`);
  let depth:DailyContext["depth"]={status:"unavailable",rows:[]},snaps:DailyContext["snaps"]={status:"unavailable",rows:[]};
  // Sequential bounded releases, once per daily ingestion. No per-player API.
- try{const rows=depthRows(await csv(root+"depth_charts/depth_charts_"+season+".csv",12*1024*1024),now);depth={status:rows.length?"available":"unavailable",rows};}catch{metricCount("contextDepthFailures");}
+ try{const rows=await readDepth(season,now);depth={status:rows.length?"available":"unavailable",rows};}catch{metricCount("contextDepthFailures");}
  try{
   const rows=snapRows(await csv(root+"snap_counts/snap_counts_"+season+".csv",8*1024*1024),new Set(completed.map(r=>String(r.id))));
   const latest=new Map<string,number[]>();for(const r of rows){const weeks=latest.get(r.team)??[];if(!weeks.includes(r.week))weeks.push(r.week);latest.set(r.team,weeks);}

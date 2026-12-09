@@ -16,18 +16,46 @@ export function parseContextCsv(input:string):CsvRow[]{
 export function nullableNumber(value:unknown){if(value===null||value===undefined||String(value).trim()==="")return null;const n=Number(value);return Number.isFinite(n)?n:null;}
 export function teamCode(v:string){const x=v.trim().toUpperCase();return x==="WSH"?"WAS":x==="JAC"?"JAX":x==="LA"?"LAR":x;}
 export type DepthRow={team:string;player:string;gsis:string|null;position:string;slot:string;rank:number;sourceAt:string};
+export class DepthAccumulator {
+ private latest=new Map<string,number>();
+ private byTeam=new Map<string,Map<string,DepthRow>>();
+ constructor(private now:number){}
+ add(r:CsvRow){
+  const at=Date.parse(r.dt),rank=nullableNumber(r.pos_rank),team=teamCode(r.team??"");
+  if(!Number.isFinite(at)||at>this.now||!team||!r.player_name||!r.pos_abb||rank===null||rank<1||rank>10)return;
+  if(!/^(QB|RB|FB|WR|TE)/.test(r.pos_abb))return;
+  const previous=this.latest.get(team)??0;
+  if(at<previous)return;
+  if(at>previous){this.latest.set(team,at);this.byTeam.set(team,new Map());}
+  const item={team,player:r.player_name,gsis:r.gsis_id&&r.gsis_id!=="NA"?r.gsis_id:null,position:r.pos_abb,slot:r.pos_slot||r.pos_abb,rank,sourceAt:new Date(at).toISOString()};
+  const map=this.byTeam.get(team)!;
+  if(map.size<200)map.set([item.gsis??item.player,item.position,item.slot,item.rank].join(":"),item);
+ }
+ rows(){return [...this.byTeam.values()].flatMap(m=>[...m.values()]);}
+}
 export function depthRows(rows:CsvRow[],now:number):DepthRow[]{
  if(!rows.length||!("dt" in rows[0])||!("pos_rank" in rows[0]))throw Error("Unsupported depth chart schema");
- const latest=new Map<string,number>();
- const valid:DepthRow[]=[];
- for(const r of rows){
-  const at=Date.parse(r.dt),rank=nullableNumber(r.pos_rank),team=teamCode(r.team??"");
-  if(!Number.isFinite(at)||at>now||!team||!r.player_name||!r.pos_abb||rank===null||rank<1||rank>10)continue;
-  if(!/^(QB|RB|FB|WR|TE)/.test(r.pos_abb))continue;
-  const sourceAt=new Date(at).toISOString();latest.set(team,Math.max(latest.get(team)??0,at));
-  valid.push({team,player:r.player_name,gsis:r.gsis_id&&r.gsis_id!=="NA"?r.gsis_id:null,position:r.pos_abb,slot:r.pos_slot||r.pos_abb,rank,sourceAt});
+ const accumulator=new DepthAccumulator(now);for(const row of rows)accumulator.add(row);return accumulator.rows();
+}
+// Streaming parser for large releases. Handles chunk-split quoted fields and
+// escaped quotes, with bounded row size and no retained season-wide row array.
+export async function* contextCsvRows(chunks:AsyncIterable<string>):AsyncGenerator<CsvRow>{
+ let header:string[]|null=null, cells:string[]=[],cell="",quoted=false,closing=false,skipLf=false;
+ function record(){const row=[...cells,cell];cells=[];cell="";if(!row.some(Boolean))return null;if(!header){header=row.map((h,i)=>i===0?h.replace(/^\uFEFF/,""):h);return null;}if(row.length!==header.length)throw Error("CSV row shape changed");return Object.fromEntries(header.map((h,i)=>[h,row[i]]));}
+ for await(const chunk of chunks)for(const ch of chunk){
+  if(skipLf){skipLf=false;if(ch==="\n")continue;}
+  if(quoted){
+   if(closing){if(ch==='"'){cell+='"';closing=false;continue;}quoted=false;closing=false;}
+   else{if(ch==='"')closing=true;else cell+=ch;continue;}
+  }
+  if(ch==='"'&&cell===""){quoted=true;continue;}
+  if(ch===","){cells.push(cell);cell="";}
+  else if(ch==="\n"||ch==="\r"){const row=record();if(row)yield row;if(ch==="\r")skipLf=true;}
+  else cell+=ch;
+  if(cell.length>65536||cells.length>128)throw Error("CSV record exceeds budget");
  }
- return valid.filter(r=>Date.parse(r.sourceAt)===latest.get(r.team));
+ if(quoted&&!closing)throw Error("Malformed CSV");
+ const row=record();if(row)yield row;
 }
 export type SnapRow={team:string;player:string;pfrId:string;gameId:string;week:number;snaps:number|null;pct:number|null};
 export function snapRows(rows:CsvRow[],completed:Set<string>):SnapRow[]{
