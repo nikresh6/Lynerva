@@ -262,13 +262,10 @@ export async function fetchKalshiMarketSettlement(ticker: string) {
     { cache: "no-store" },
   );
   const result = payload.market.result?.toLowerCase();
-  if (result !== "yes" && result !== "no") return null;
+  if (payload.market.ticker!==ticker||(result !== "yes" && result !== "no")) return null;
 
-  const settledAt =
-    payload.market.settlement_ts ??
-    payload.market.expiration_time ??
-    payload.market.updated_time ??
-    new Date().toISOString();
+  const supplied=Date.parse(payload.market.settlement_ts??"");
+  const settledAt=Number.isFinite(supplied)&&supplied<=Date.now()?new Date(supplied).toISOString():new Date().toISOString();
 
   return {
     ticker: payload.market.ticker,

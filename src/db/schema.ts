@@ -667,3 +667,5 @@ export const contextResearchVersions = pgTable("context_research_versions",{
 export const contextResearchAttempts=pgTable("context_research_attempts",{
  ticker:text("ticker").primaryKey(),attemptedAt:timestamp("attempted_at",{withTimezone:true,mode:"date"}).notNull(),attempts:integer("attempts").notNull(),
 });
+
+export const researchAuditReports=pgTable("research_audit_reports",{id:text("id").primaryKey(),kind:text("kind").notNull(),generatedAt:timestamp("generated_at",{withTimezone:true,mode:"date"}).notNull(),payload:jsonb("payload").notNull()},t=>[index("research_audit_kind_time_idx").on(t.kind,t.generatedAt)]);

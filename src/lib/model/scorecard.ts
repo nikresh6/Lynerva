@@ -16,6 +16,7 @@ import {
 } from "@/db/schema";
 import { recommendedPredictionPerspective } from "./prediction-perspective";
 import { settleLockedScorecardPredictions } from "./results";
+import { archiveScorecardAudit } from "./audit-publication";
 import { selectScorecardBucketLeaders } from "./scorecard-selection";
 export { selectScorecardBucketLeaders } from "./scorecard-selection";
 
@@ -1270,6 +1271,7 @@ export async function refreshWeeklyScorecards(options: { settle?: boolean } = {}
       ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, stored_at = excluded.stored_at
     `);
     scorecardCache = { weeks, at: Date.now() };
+    await archiveScorecardAudit(weeks).catch(()=>console.warn("[scorecard-audit] archive unavailable"));
     fallbackCache = null;
     await lease.retryAfter(90);
     console.info("[scorecard-publish] completed", { weeks: weeks.length, settled: weeks[0]?.settled });

@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import type { WeeklyScorecard } from "@/lib/model/scorecard";
+import {auditScorecard} from "@/lib/model/research-audit";
 import { cn } from "@/lib/utils";
 
 function percent(value: number) {
@@ -155,6 +156,7 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
     weeks.findIndex((week) => week.key === selectedKey),
   );
   const week = weeks[selectedIndex];
+  const audit=useMemo(()=>week?auditScorecard(week):null,[week]);
   const record = week ? `${week.hits}–${week.misses}` : "—";
   const modernCard = (week?.expectedPicks ?? 10) === 15;
   const hasSlated = week?.picks.some((pick) => pick.trackingStatus === "slated") ?? false;
@@ -191,7 +193,7 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
             The receipts will live here.
           </h1>
           <p className="mt-4 max-w-xl text-sm leading-6 text-muted">
-            Huddlemark has not settled a frozen pregame scorecard yet. The background worker checks locked picks directly against Kalshi settlement data every 30 minutes; opening this page also queues a non-blocking refresh.
+            Huddlemark has not settled a frozen pregame scorecard yet. The background worker checks completed games and recovers delayed settlements. Opening this page reads saved results.
           </p>
         </section>
         <div className="rounded-2xl border bg-surface p-5 text-xs leading-5 text-muted">
@@ -219,7 +221,7 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
                 : "Historical 10-pick cards remain unchanged: 1 TNF, 4 Sunday noon, 3 Sunday late, 1 SNF, and 1 MNF."}
             </p>
             <p className="mt-2 text-[10px] text-faint">
-              Frozen historical results stay permanent. Upcoming selections refresh automatically every minute while this page is open.
+              Frozen historical results stay permanent. Upcoming selections are published by the scheduled worker; this page checks saved results.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -316,6 +318,9 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
         </div>
       ) : null}
 
+      {audit?<section className="rounded-2xl border bg-surface p-5"><p className="eyebrow">Research audit</p><h2 className="mt-2 text-lg font-semibold">Frozen evidence versus recovered records</h2>
+       <div className="mt-4 grid gap-3 sm:grid-cols-2">{([{label:"Frozen",s:audit.frozen},{label:"Recovered",s:audit.recovered}]).map(({label,s})=><div key={label} className="rounded-xl border p-3"><h3 className="font-medium text-sm">{label} · {s.total} records</h3><p className="mt-2 text-xs text-muted">{s.metrics.count} date-valid binary observations · {s.pending} pending · {s.excluded} excluded</p><p className="mt-2 text-xs">Expected hits {s.metrics.expectedHits.toFixed(1)} · observed {s.metrics.hits}</p><p className="mt-1 text-xs text-muted">Brier {s.metrics.brier?.toFixed(3)??"Unavailable"} · log loss {s.metrics.logLoss?.toFixed(3)??"Unavailable"}</p><p className="mt-1 text-xs text-muted">Over {s.sideCounts.over} · under {s.sideCounts.under} · other {s.sideCounts.other}</p>{Math.abs(s.grossDifference)>.01?<p className="mt-2 text-xs text-muted">Accounting discrepancy detected; original record retained.</p>:null}</div>)}</div>
+       <p className="mt-3 text-xs text-muted">{audit.unfilled} slots not frozen · {audit.previews} previews excluded · {audit.unknown} unknown provenance · {audit.duplicates} duplicates excluded. Recovered records are descriptive only. Small selected samples do not establish an edge.</p><p className="mt-2 text-xs text-muted">Historical returns are gross hypothetical figures. Fees, fillability and actual execution are unverified.</p></section>:null}
       <section className="grid gap-4 lg:grid-cols-[0.8fr_1.2fr]">
         <EquityCurve week={week} />
         <div className="rounded-2xl border bg-surface p-5">

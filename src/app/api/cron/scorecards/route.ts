@@ -6,6 +6,7 @@ import { readCollectionSchedule } from "@/lib/background/collection-state";
 import { localGameDate, MINUTE } from "@/lib/background/collection-policy";
 import { refreshWeeklyScorecards } from "@/lib/model/scorecard";
 import { gradeFinalEspnGames } from "@/lib/background/railway-scheduler";
+import {hasPendingSettlementRecovery,settleKalshiPredictions} from "@/lib/model/results";
 import { withJobTelemetry } from "@/lib/operations/job-telemetry";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -28,8 +29,7 @@ async function scheduledScorecards() {
     const changed = at("global") > at("scorecards:v1");
     const interval = gameDay || recentGame ? 15 * MINUTE : 24 * 60 * MINUTE;
     const due = nearLock || changed || now - at("scorecards:v1") >= interval;
-    const settle = recentGame ? await acquireJobLease("scorecard-settlement:v2", 1800) : null;
-    if (due || settle) await refreshWeeklyScorecards({ settle: Boolean(settle) });
+    if(due)await refreshWeeklyScorecards({settle:false});
     // Independent grading clock; never interfere with pregame collection.
     if (recentGame) {
       const grade = await acquireJobLease("source-grading", 1800);
@@ -37,7 +37,15 @@ async function scheduledScorecards() {
         try { await withJobTelemetry("source-grading", () => gradeFinalEspnGames()); }
         catch { console.error("[scheduled-grading] failed"); }
       }
+    } else {
+      const recovery=await acquireJobLease("settlement-recovery:v1",24*3600);
+      if(recovery&&await hasPendingSettlementRecovery()){
+        const grade=await acquireJobLease("source-grading",1800);
+        if(grade){try{await withJobTelemetry("source-grading",()=>settleKalshiPredictions());}catch{console.error("[settlement-recovery] failed");}}
+      }
     }
+    const changedResults=await getDb().execute(sql`SELECT EXISTS(SELECT 1 FROM prediction_results r JOIN weekly_scorecard_picks w ON w.prediction_id=r.prediction_id WHERE r.created_at>${new Date(at("scorecards:v1")).toISOString()}::timestamptz) AS changed`);
+    if(changedResults[0]?.changed===true)await refreshWeeklyScorecards({settle:false});
   } finally { await tick.retryAfter(1).catch(() => undefined); }
 }
 export async function GET(request: Request) {

@@ -9,6 +9,7 @@ import { extractContextFeatures,personKey,FEATURE_VERSION } from "./context-feat
 import { fitContext,predictContext,compareProspective,weekBucket,validFeatures,type ContextVersion,type ResearchRow } from "./context-challenger";
 import { acquireJobLease } from "@/lib/background/job-lease";
 import { metricCount } from "@/lib/operations/metrics";
+import {calibration,postgameContextSlices} from "./research-audit";
 const hash=(s:string)=>createHash("sha256").update(s).digest("hex");
 const HOUR=3600000;
 const time=(x:unknown)=>Date.parse(String(x));
@@ -46,7 +47,7 @@ export async function captureContextResearch(opportunities:MarketOpportunity[]){
    if(!representatives.has(key))representatives.set(key,m);
   }
   const selected=[...representatives.values()].slice(0,24);
-  const rows=[];
+  const rows:(typeof contextResearchForecasts.$inferInsert)[]=[];
   for(const m of selected){
    const obs=m.modelObservation!,contextId=obs.contextObservationId!;
    if(!contexts.has(contextId)){
@@ -112,15 +113,15 @@ export async function gradeContextTicker(ticker:string,result:"yes"|"no",settled
 export async function reuseKnownContextOutcomes(){
  await getDb().execute(sql`
  INSERT INTO context_research_outcomes(forecast_id,outcome,settled_at,observed_at)
- SELECT DISTINCT ON (f.id) f.id,
- CASE WHEN p.features->>'recommendedSide'='no' THEN 1-r.outcome ELSE r.outcome END,r.settled_at,now()
+ SELECT f.id,min(CASE WHEN p.features->>'recommendedSide'='no' THEN 1-r.outcome ELSE r.outcome END),min(r.settled_at),now()
  FROM context_research_forecasts f JOIN market_listings l ON l.platform='kalshi' AND l.platform_market_id=f.ticker
  JOIN predictions p ON p.listing_id=l.id JOIN prediction_results r ON r.prediction_id=p.id
  LEFT JOIN context_research_outcomes o ON o.forecast_id=f.id
  WHERE o.forecast_id IS NULL AND f.kickoff_at>=now()-interval '400 days' AND p.features->>'probabilityPerspective'='recommended_side'
  AND p.features->>'recommendedSide' IN ('yes','no') AND r.outcome IN (0,1)
  AND r.settlement_source='kalshi_market_result' AND r.settled_at>=f.kickoff_at AND r.settled_at<=now()
- ORDER BY f.id,r.settled_at ASC
+ GROUP BY f.id
+ HAVING min(CASE WHEN p.features->>'recommendedSide'='no' THEN 1-r.outcome ELSE r.outcome END)=max(CASE WHEN p.features->>'recommendedSide'='no' THEN 1-r.outcome ELSE r.outcome END)
  ON CONFLICT(forecast_id) DO NOTHING
  `);
 }
@@ -158,8 +159,11 @@ export async function refreshContextLearning(){
   opponent:rows.filter(r=>r.features[15]===0).length,
   denominator:rows.length,
  }:null;
- const report={generatedAt:new Date().toISOString(),featureVersion:FEATURE_VERSION,mode:"shadow-only",total:Number(counts[0]?.total??0),settled:Number(counts[0]?.settled??0),games:Number(counts[0]?.games??0),version:version?{id:version.id,trainedAt:new Date(version.model.trainedAt).toISOString(),trainRows:version.model.trainRows,trainGames:version.model.trainGames,trainWeeks:version.model.trainWeeks}:null,comparison:compareProspective(rows),featureCoverage};
- await db.execute(sql`INSERT INTO market_feed_cache(id,payload,stored_at) VALUES(${REPORT_ID},${JSON.stringify(report)}::jsonb,now()) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,stored_at=excluded.stored_at`);
+ const report={generatedAt:new Date().toISOString(),featureVersion:FEATURE_VERSION,mode:"shadow-only",total:Number(counts[0]?.total??0),settled:Number(counts[0]?.settled??0),games:Number(counts[0]?.games??0),version:version?{id:version.id,trainedAt:new Date(version.model.trainedAt).toISOString(),trainRows:version.model.trainRows,trainGames:version.model.trainGames,trainWeeks:version.model.trainWeeks}:null,comparison:compareProspective(rows),featureCoverage,baselineCalibration:calibration(rows.map(r=>({probabilityBps:r.baselineBps,outcome:r.outcome}))),postgame:postgameContextSlices(rows),analysisWindowDays:400,analysisRowLimit:12000};
+ await db.transaction(async tx=>{
+  await tx.execute(sql`INSERT INTO research_audit_reports(id,kind,generated_at,payload) VALUES(${REPORT_ID+":"+report.generatedAt.slice(0,10)},'context',${report.generatedAt}::timestamptz,${JSON.stringify(report)}::jsonb) ON CONFLICT(id) DO NOTHING`);
+  await tx.execute(sql`INSERT INTO market_feed_cache(id,payload,stored_at) VALUES(${REPORT_ID},${JSON.stringify(report)}::jsonb,now()) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload,stored_at=excluded.stored_at`);
+ });
  return report;
 }
 export type ContextResearchReport=NonNullable<Awaited<ReturnType<typeof refreshContextLearning>>>;
