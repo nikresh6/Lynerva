@@ -222,7 +222,7 @@ export function MarketDataProvider({
       setRefreshing(true);
       try {
         const controller = new AbortController();
-        const timeout = window.setTimeout(() => controller.abort(), 12_000);
+        const timeout = window.setTimeout(() => controller.abort(), 5000);
         let response: Response;
         try {
           const headers: Record<string, string> = { Accept: "application/json" };
@@ -237,11 +237,10 @@ export function MarketDataProvider({
               signal: controller.signal,
             },
           );
-        } finally {
-          window.clearTimeout(timeout);
-        }
+        } catch(error){window.clearTimeout(timeout);throw error;}
 
         if (response.status === 304) {
+          window.clearTimeout(timeout);
           if (!latestDataRef.current.snapshot) {
             setError("Market feed is still warming. Retrying.");
             scheduleRetry();
@@ -253,10 +252,11 @@ export function MarketDataProvider({
           return;
         }
         if (!response.ok) {
+          window.clearTimeout(timeout);
           throw new Error(`Market feed returned ${response.status}`);
         }
         lastEtagRef.current = response.headers.get("etag");
-        const payload = (await response.json()) as MarketClientPayload;
+        const payload = await response.json().finally(()=>window.clearTimeout(timeout)) as MarketClientPayload;
 
         // The server can intentionally return a zero/zero transient snapshot
         // while a cold model build continues in-process. Never treat that as a
@@ -373,6 +373,7 @@ export function useMarketData() {
 interface BoardPayload extends MarketClientPayload {
   totalGroups?: number;
 }
+export const INITIAL_BOARD_GROUPS=12;
 const boardCache = new Map<string, BoardPayload>();
 const boardEtags = new Map<string, string>();
 const boardRequests = new Map<string, Promise<BoardPayload>>();
@@ -383,7 +384,9 @@ function requestBoard(key: string, force: boolean) {
   if(!force && cached && Date.now()-(boardCheckedAt.get(key)??0)<15_000) return Promise.resolve(cached);
   const promise=(async()=>{
     const etag=boardEtags.get(key);
-    const reply=await fetch('/api/markets?board=1&'+key,{signal:AbortSignal.timeout(12_000),headers:etag&&cached?{'If-None-Match':etag}:{}});
+    const controller=new AbortController();const timer=window.setTimeout(()=>controller.abort(),5000);
+    try{
+    const reply=await fetch('/api/markets?board=1&'+key,{signal:controller.signal,headers:etag&&cached?{'If-None-Match':etag}:{}});
     if(reply.status===304&&cached){boardCheckedAt.set(key,Date.now());return cached;}
     if(!reply.ok) throw Error('Board unavailable');
     const next=await reply.json() as BoardPayload;
@@ -393,14 +396,15 @@ function requestBoard(key: string, force: boolean) {
     const tag=reply.headers.get('etag');if(tag)boardEtags.set(key,tag);else boardEtags.delete(key);
     while(boardCache.size>12){const first=boardCache.keys().next().value;if(first===undefined)break;boardCache.delete(first);boardEtags.delete(first);boardCheckedAt.delete(first);}
     return data;
+    }finally{window.clearTimeout(timer);}
   })().finally(()=>boardRequests.delete(key));
   boardRequests.set(key,promise);return promise;
 }
 const blankBoard: BoardPayload = { opportunities: [], providers: [], ratedCount: 0, displayedCount: 0, fetchedAt: "", totalGroups: 0 };
 
 export function useBoardMarkets(query: string, live = false, enabled = true) {
-  const [page, setPage] = useState({ query, limit: 30 });
-  const limit = page.query === query ? page.limit : 30;
+  const [page, setPage] = useState({ query, limit: INITIAL_BOARD_GROUPS });
+  const limit = page.query === query ? page.limit : INITIAL_BOARD_GROUPS;
   const key = query + "&limit=" + limit;
   const [snapshot, setSnapshot] = useState<{ key: string; data: BoardPayload } | null>(null);
   const [pending, setPending] = useState(false);
@@ -439,7 +443,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
     loading: enabled && !data.fetchedAt && !error,
     refreshing: enabled && pending, error, refresh,
     hasMore: (data.totalGroups ?? 0) > limit && limit < 300,
-    loadMore: () => setPage({ query, limit: Math.min(limit + 30, 300) }),
+    loadMore: () => setPage({ query, limit: Math.min(limit + INITIAL_BOARD_GROUPS, 300) }),
   };
 }
 
@@ -496,11 +500,11 @@ export function useResultsStars(enabled = true) {
         nextAttempt = Date.now() + 30_000;
       } finally { loading = false; }
     };
-    void load();
+    const initialTimer=window.setTimeout(()=>void load(),1800);
     const interval = window.setInterval(() => { if (document.visibilityState === "visible") { update(); void load(); } }, 15_000);
     const onVisible = () => { if (document.visibilityState === "visible") { update(); void load(); } };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { disposed = true; window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
+    return () => { disposed = true; window.clearTimeout(initialTimer); window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
   }, [enabled]);
   return { keys, unavailable };
 }

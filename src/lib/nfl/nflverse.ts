@@ -268,7 +268,5 @@ export async function refreshNflHistoryIfDue(season: number) {
   }
 }
 
-export function currentNflSeason() {
-  const now = new Date();
-  return now.getUTCMonth() < 6 ? now.getUTCFullYear() - 1 : now.getUTCFullYear();
-}
+export { currentNflSeason } from "./season";
+import {currentNflSeason} from "./season";

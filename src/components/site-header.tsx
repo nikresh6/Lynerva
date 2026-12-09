@@ -34,7 +34,7 @@ const mobileLinks = desktopLinks.filter(
 
 export function SiteHeader() {
   const pathname = usePathname();
-  const tickerGames = useTickerGames();
+  const tickerGames = useTickerGames(2200);
 
   return (
     <>
@@ -42,7 +42,7 @@ export function SiteHeader() {
         <div className="mx-auto max-w-[1480px] px-4 sm:px-6 lg:px-8">
           <div className="flex min-h-14 flex-wrap items-center gap-x-4">
           <Link
-            href="/"
+            href="/" prefetch={false}
             className="group inline-flex items-center gap-2.5 text-[15px] font-semibold tracking-[0.14em]"
           >
             <span className="relative grid size-7 place-items-center rounded-[9px] border bg-surface shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]">
@@ -83,7 +83,7 @@ export function SiteHeader() {
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             <Link
-              href="/sources"
+              href="/sources" prefetch={false}
               aria-label="Projection sources"
               className={cn(
                 "grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-foreground sm:hidden",

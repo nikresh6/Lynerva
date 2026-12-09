@@ -1,7 +1,6 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { recommendedPredictionPerspective } from "@/lib/model/prediction-perspective";
-import { getUpcomingScorecard } from "@/lib/model/scorecard";
 import { resultsPickKey } from "@/lib/model/results-pick-key";
 
 export const runtime = "nodejs";
@@ -38,8 +37,10 @@ async function readShortlist() {
   if (!rows.length) {
     // A new slate with no saved snapshots still uses the verified publication
     // to distinguish a real empty list from a worker outage.
-    const week = await getUpcomingScorecard();
-    if (week?.picks.length) throw new Error("Shortlist publication has no durable snapshot");
+    // Inspect only the small publication metadata; no model/scorecard builder import.
+    const publication=await getDb().execute(sql`SELECT stored_at, EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(payload)='array' THEN payload ELSE '[]'::jsonb END) w CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(w->'picks')='array' THEN w->'picks' ELSE '[]'::jsonb END) p WHERE p->>'trackingStatus'='slated' AND p->>'lockAt'>to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS')) AS has_active FROM market_feed_cache WHERE id='scorecards:v1'`);
+    const at=Date.parse(String(publication[0]?.stored_at??""));
+    if(!Number.isFinite(at)||now-at>=26*3600000||publication[0]?.has_active===true)throw Error("Verified shortlist unavailable");
     return { week: null, expectedPicks: 15, starred: [], stale: false, generatedAt: new Date().toISOString() };
   }
   const labels: Record<string,string> = { tnf:"TNF", sunday_noon:"Sunday noon", sunday_late:"Sunday late", snf:"SNF", mnf:"MNF" };

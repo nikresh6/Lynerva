@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { getBoardMarketOpportunities, getMarketOpportunities, getMarketSnapshotSummary } from "@/lib/markets/service";
+import { getBoardMarketOpportunities, getMarketSnapshotSummary } from "@/lib/markets/snapshot-store";
 import { isPricedOpportunity } from "@/lib/markets/eligibility";
 import type { MarketOpportunity } from "@/lib/markets/types";
 import { expandOverUnderSides } from "@/lib/markets/client-payload";
@@ -7,7 +7,7 @@ import { groupKey, normalizedBoardQuery, selectBoard } from "@/lib/markets/board
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 300;
+export const maxDuration = 15;
 // Cache expansion by immutable source row and cache serialized pages per snapshot.
 // Bounded memory prevents unique searches from filling a warm worker.
 let expandedRows = new WeakMap<MarketOpportunity, MarketOpportunity[]>();
@@ -34,7 +34,9 @@ async function readBoard(request: Request) {
   const maxAgeMs = live ? 5 * 60_000 : 10 * 60_000;
   const maintenanceRead = !board && params.get("full") !== "1";
   const summary = maintenanceRead ? await getMarketSnapshotSummary(maxAgeMs) : null;
-  const payload = maintenanceRead ? null : board ? await getBoardMarketOpportunities(maxAgeMs) : await getMarketOpportunities(maxAgeMs);
+  const observation=maintenanceRead?null:await getBoardMarketOpportunities(maxAgeMs);
+  // Builder/tracker need scalar model inputs, not raw historical arrays.
+  const payload=observation&&!board&&observation.stale?{...observation,opportunities:[]}:observation;
   if (summary) return Response.json({ ...summary, displayedCount: Math.min(30, summary.ratedCount) }, { headers: { "Cache-Control": "no-store" } });
   if (!payload) return Response.json({ error: "Market snapshot unavailable" }, { status: 503 });
   const etag = `W/"markets-${payload.fetchedAt}-${payload.opportunities.length}-${Boolean(payload.stale)}"`;
@@ -116,8 +118,9 @@ async function readBoard(request: Request) {
     }
     return cachedResponse(request, page, Boolean(payload.stale), live);
   }
-  return Response.json(body, {
-      headers: {
+  const serialized=JSON.stringify(body);
+  return new Response(serialized, {
+      headers: {"Content-Type":"application/json","Content-Length":String(Buffer.byteLength(serialized)),
         // Injury and lineup context can change minutes before kickoff. Do not
         // let an edge cache keep serving a pre-news model after the server has
         // already recomputed it.
@@ -134,7 +137,8 @@ export async function GET(request: Request) {
   const cold = routeSample === 0;
   const sample = cold || ++routeSample % 20 === 0;
   if (cold) routeSample = 1;
-  const reply = await readBoard(request);
+  let reply:Response;
+  try{reply=await readBoard(request);}catch{reply=Response.json({error:"Saved research temporarily unavailable"},{status:503,headers:{"Cache-Control":"no-store"}}); }
   const duration = Math.round(performance.now() - start);
   reply.headers.set("Server-Timing", "huddlemark;dur=" + duration);
   if (sample || duration > 1000 || reply.status >= 500) {

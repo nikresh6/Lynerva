@@ -2,6 +2,7 @@
 
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { RefreshCw, Search, SlidersHorizontal, Star, X } from "lucide-react";
 import { getNflTeam } from "@/lib/nfl/teams";
@@ -123,10 +124,12 @@ function FeedStatus({ data }: { data: ReturnType<typeof useBoardMarkets> }) {
 function MarketSyncState({
   hasResultsShortlist,
   refreshing,
+  loading,
   onRetry,
 }: {
   hasResultsShortlist: boolean;
   refreshing: boolean;
+  loading: boolean;
   onRetry: () => void;
 }) {
   return (
@@ -137,16 +140,14 @@ function MarketSyncState({
     >
       <div className="flex min-w-0 items-start gap-3">
         <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-background text-muted">
-          <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
+          <RefreshCw className={loading||refreshing?"size-4 animate-spin":"size-4"} aria-hidden="true" />
         </span>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-foreground">
-            Syncing the NFL board
+            {loading||refreshing?"Checking saved research":"Research temporarily unavailable"}
           </p>
           <p className="mt-1 max-w-xl text-xs leading-5 text-muted">
-            {hasResultsShortlist
-              ? "Results picks are ready. Waiting for the current market feed so we can show their cards."
-              : "Checking the saved research feed. Collection runs independently on its schedule."}
+            {loading||refreshing?"Reading the saved snapshot, not starting a new model run.":hasResultsShortlist?"A saved shortlist exists, but the board could not be read.":"The latest saved board could not be read. Historical results are still available."}
           </p>
         </div>
       </div>
@@ -157,7 +158,7 @@ function MarketSyncState({
         className="inline-flex h-9 w-full shrink-0 items-center justify-center gap-2 rounded-lg border bg-background px-3 text-xs font-semibold text-foreground transition-colors hover:bg-surface-raised disabled:cursor-wait disabled:opacity-50 sm:w-auto"
       >
         <RefreshCw className={refreshing ? "size-3.5 animate-spin" : "size-3.5"} aria-hidden="true" />
-        {refreshing ? "Syncing…" : "Retry feed"}
+        {refreshing ? "Checking…" : "Retry saved data"}
       </button>
     </div>
   );
@@ -268,6 +269,7 @@ export function MarketExplorer({
     if (!resolvedTeamCode || activeGame || !needsTeamRoster) return;
 
     const controller = new AbortController();
+    const deadline=window.setTimeout(()=>{controller.abort();setTeamRosterNames(new Set());setTeamRosterLoading(false);},5000);
     Promise.resolve()
       .then(() => {
         if (!controller.signal.aborted) setTeamRosterLoading(true);
@@ -295,10 +297,11 @@ export function MarketExplorer({
         if (!controller.signal.aborted) setTeamRosterNames(new Set());
       })
       .finally(() => {
+        window.clearTimeout(deadline);
         if (!controller.signal.aborted) setTeamRosterLoading(false);
       });
 
-    return () => controller.abort();
+    return () => {window.clearTimeout(deadline);controller.abort();};
   }, [activeGame, needsTeamRoster, resolvedTeamCode]);
 
   const boardQuery = useMemo(() => {
@@ -562,14 +565,15 @@ export function MarketExplorer({
       {board.stale && board.snapshot && !loading ? (
         <section className="rounded-xl border bg-surface p-4">
           <h2 className="text-sm font-semibold">Saved research snapshot</h2>
-          <p className="mt-1 text-xs text-muted">{board.snapshot.asOf ? "Captured " + new Date(board.snapshot.asOf).toLocaleString() + ". " : "No verified observation yet. "}The next scheduled collection runs independently. Saved observations are not current quotes.</p>
+          <p className="mt-1 text-xs text-muted">{board.snapshot.asOf ? "Captured " + new Date(board.snapshot.asOf).toLocaleString() + ". " : "No verified observation yet. "}The next scheduled collection runs independently. Saved observations are not current quotes.</p><Link href="/results" prefetch={false} className="mt-3 inline-block text-xs font-semibold text-accent">View verified historical results</Link>
           {visible.length ? <div className="mt-3 divide-y">{visible.map(m => <div key={m.platformMarketId + ":" + (m.recommendedSide ?? "")} className="grid grid-cols-[1fr_auto] gap-3 py-3 text-xs"><div><p className="font-medium">{m.canonical?.subject ?? m.marketTitle}</p><p className="text-muted">{m.marketTitle}</p></div><div className="text-right tabular-nums text-muted"><p>{m.executablePriceBps == null ? "Unavailable" : (m.executablePriceBps / 100).toFixed(1) + "¢ saved"}</p><p>{m.modelObservation?.capturedAt ? "Model " + relativeTime(m.modelObservation.capturedAt) : "Historical model"}</p></div></div>)}</div> : <p className="mt-3 text-xs text-muted">No saved upcoming observations for these filters.</p>}
         </section>
       ) : opportunities.length === 0 &&
-      (loading || refreshing || Boolean(error) || resultsStarKeys.size > 0) ? (
+      (loading || refreshing || Boolean(error)) ? (
         <MarketSyncState
           hasResultsShortlist={resultsStarKeys.size > 0}
           refreshing={refreshing}
+          loading={loading}
           onRetry={() => void refresh()}
         />
       ) : activeRosterLoading ? (
@@ -588,7 +592,7 @@ export function MarketExplorer({
           }
         />
       )}
-      {board.hasMore && !resultsOnly ? <div className="mt-5 flex justify-center"><button type="button" disabled={refreshing} onClick={board.loadMore} className="h-11 rounded-xl border bg-surface px-5 text-xs font-semibold disabled:opacity-50">Load 30 more</button></div> : null}
+      {board.hasMore && !resultsOnly ? <div className="mt-5 flex justify-center"><button type="button" disabled={refreshing} onClick={board.loadMore} className="h-11 rounded-xl border bg-surface px-5 text-xs font-semibold disabled:opacity-50">Load 12 more</button></div> : null}
     </>
   );
 }

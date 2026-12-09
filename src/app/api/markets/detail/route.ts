@@ -1,4 +1,4 @@
-import { getMarketOpportunities } from "@/lib/markets/service";
+import { getMarketOpportunities } from "@/lib/markets/snapshot-store";
 import { expandOverUnderSides } from "@/lib/markets/client-payload";
 import { starKey } from "@/lib/markets/board-read-model";
 export const runtime = "nodejs";

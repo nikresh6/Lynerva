@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { currentNflSeason } from "@/lib/nfl/nflverse";
+import { currentNflSeason } from "@/lib/nfl/season";
 import { readCollectionState, readCollectionSchedule } from "@/lib/background/collection-state";
 import { planCollection } from "@/lib/background/collection-policy";
 

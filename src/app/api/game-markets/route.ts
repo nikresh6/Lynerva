@@ -1,5 +1,6 @@
 import { buildMarketClientPayload } from "@/lib/markets/client-payload";
-import { getMarketOpportunitiesForMatchup } from "@/lib/markets/service";
+import { getBoardMarketOpportunities } from "@/lib/markets/snapshot-store";
+const normalize=(s:string)=>s.toUpperCase().split(/[^A-Z]+/).filter(Boolean).map(t=>t==="WSH"?"WAS":t==="JAC"?"JAX":t==="LA"?"LAR":t).sort().join("-");
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,9 +16,8 @@ export async function GET(request: Request) {
     );
   }
 
-  const payload = buildMarketClientPayload(
-    await getMarketOpportunitiesForMatchup(game),
-  );
+  const board=await getBoardMarketOpportunities();
+  const payload=buildMarketClientPayload({...board,opportunities:board.stale?[]:board.opportunities.filter(m=>normalize(m.canonical?.matchup??"")===normalize(game))});
 
   return Response.json(payload, {
     headers: {

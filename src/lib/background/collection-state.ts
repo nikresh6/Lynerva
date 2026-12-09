@@ -1,7 +1,7 @@
 import "server-only";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
-import { currentNflSeason } from "@/lib/nfl/nflverse";
+import { currentNflSeason } from "@/lib/nfl/season";
 import type { NflScheduleGame } from "@/lib/nfl/schedule-match";
 import { DAY, parseCollectionState, type CollectionState } from "./collection-policy";
 

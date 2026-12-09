@@ -65,7 +65,7 @@ export function selectBoard(rows: MarketOpportunity[], params: URLSearchParams, 
     const group = groups.get(key) ?? [];
     group.push(row); groups.set(key,group);
   }
-  const limit = Math.min(300,Math.max(30,Math.floor(Number(params.get("limit"))||30)));
+  const limit = Math.min(300,Math.max(12,Math.floor(Number(params.get("limit"))||12)));
   return { opportunities:[...groups.values()].slice(0,limit).flat(), totalGroups:groups.size,
     displayedCount:Math.min(limit,groups.size), ratedCount:scoped.length };
 }

@@ -1,14 +1,12 @@
 import "server-only";
-import { metricCount, metricMemory, metricOutcome, timedStage } from "@/lib/operations/metrics";
+import { metricCount, metricOutcome, timedStage } from "@/lib/operations/metrics";
 import { withJobTelemetry } from "@/lib/operations/job-telemetry";
-import { SNAPSHOT_RETENTION_MS, snapshotMetadata, type SnapshotMetadata } from "./snapshot-policy";
+import type { SnapshotMetadata } from "./snapshot-policy";
+import {warmSnapshot,restoreSharedMarketSnapshot,persistSharedMarketSnapshot,observedPayload,getMarketOpportunities} from "./snapshot-store";
+export {getMarketOpportunities,getBoardMarketOpportunities,getMarketSnapshotSummary} from "./snapshot-store";
 
-import { sql } from "drizzle-orm";
-import { gzipSync, gunzipSync } from "node:zlib";
-import { getDb } from "@/db";
 import { acquireJobLease } from "@/lib/background/job-lease";
 import { recoverModelObservation, type ModelObservation } from "./model-observation";
-import { BOARD_CACHE_ID, compactBoardPayload } from "./board-read-model";
 import { collectGameContexts, contextKey } from "@/lib/nfl/context-observations";
 
 import { fetchKalshiNflMarkets } from "@/lib/kalshi";
@@ -61,91 +59,7 @@ interface NormalizedItem {
   liveGame: LiveNflGame | null;
 }
 
-let warmSnapshot: { payload: MarketsPayload; storedAt: number } | null = null;
 let refreshPromise: Promise<MarketsPayload> | null = null;
-
-// Cold Vercel workers read the same recent, non-empty PostgreSQL snapshot.
-let lastSnapshotObservation: { asOf: string; storedAt: number } | null = null;
-const SHARED_SNAPSHOT_READ_INTERVAL_MS = 120_000;
-const SHARED_SNAPSHOT_MAX_DECODE_BYTES = 128 * 1024 * 1024;
-
-function summarizeMarketSnapshot(payload: MarketsPayload) {
-  return {
-    fetchedAt: payload.fetchedAt,
-    ratedCount: payload.opportunities.length,
-    providers: payload.providers.map(({ provider, fetchedAt, error }) => ({ provider, fetchedAt, error })),
-  };
-}
-
-// PostgreSQL JSONB/TOAST compression is at rest only. Compress the actual
-// database wire payload as well, preserving the complete market feed.
-function encodeSharedMarketSnapshot(payload: MarketsPayload, kind: "full" | "board" = "full") {
-  const json = JSON.stringify(payload);
-  const compressed = gzipSync(json, { level: 6 });
-  const envelope = JSON.stringify({ encoding: "gzip-base64-v1", data: compressed.toString("base64"), summary: summarizeMarketSnapshot(payload) });
-  metricCount(kind === "board" ? "compactBoardRawBytes" : "snapshotRawBytes", Buffer.byteLength(json));
-  metricCount(kind === "board" ? "compactBoardWireBytes" : "snapshotWireBytes", Buffer.byteLength(envelope));
-  metricMemory();
-  console.info("[markets-cache] snapshot bytes", JSON.stringify({ raw: Buffer.byteLength(json), wire: Buffer.byteLength(envelope) }));
-  return envelope;
-}
-
-function decodeSharedMarketSnapshot(value: unknown): MarketsPayload | undefined {
-  if (!value || typeof value !== "object") return undefined;
-  const record = value as Record<string, unknown>;
-  if (record.encoding === "gzip-base64-v1") {
-    if (typeof record.data !== "string") return undefined;
-    return JSON.parse(gunzipSync(Buffer.from(record.data, "base64"), { maxOutputLength: SHARED_SNAPSHOT_MAX_DECODE_BYTES }).toString("utf8")) as MarketsPayload;
-  }
-  // Read pre-deployment snapshots without dropping the current slate.
-  return value as MarketsPayload;
-}
-let lastSharedSnapshotReadAt = 0;
-let sharedSnapshotRead: Promise<void> | null = null;
-
-async function restoreSharedMarketSnapshot(force = false): Promise<void> {
-  if (sharedSnapshotRead) return sharedSnapshotRead;
-  if (!force && Date.now() - lastSharedSnapshotReadAt < SHARED_SNAPSHOT_READ_INTERVAL_MS) { metricCount("snapshotCacheHits"); return; }
-  lastSharedSnapshotReadAt = Date.now();
-  sharedSnapshotRead = (async () => {
-    try {
-      const rows = await getDb().execute(
-        sql`SELECT payload,
-          payload->'summary' AS summary, stored_at FROM market_feed_cache WHERE id = 'global'
-          AND stored_at >= now() - make_interval(secs => ${SNAPSHOT_RETENTION_MS / 1000})
-          AND date_trunc('milliseconds', stored_at) > ${new Date(Math.max(warmSnapshot?.storedAt ?? 0, lastSnapshotObservation?.storedAt ?? 0)).toISOString()}::timestamptz`,
-      );
-      const record = rows[0] as Record<string, unknown> | undefined;
-      const timestamp = record?.stored_at;
-      const storedAt = timestamp instanceof Date ? timestamp.getTime() : Date.parse(String(timestamp ?? ""));
-      metricCount("snapshotDbReads");
-      const summary = record?.summary as { fetchedAt?: string } | undefined;
-      if (typeof summary?.fetchedAt === "string" && Number.isFinite(storedAt)) lastSnapshotObservation = { asOf: summary.fetchedAt, storedAt };
-      const payload = decodeSharedMarketSnapshot(record?.payload);
-      if (!payload || !Array.isArray(payload.opportunities) || !payload.opportunities.length ||
-          !Number.isFinite(storedAt) || storedAt > Date.now() + 60_000 ||
-          Date.now() - storedAt > SNAPSHOT_RETENTION_MS) return;
-      if (!warmSnapshot || storedAt > warmSnapshot.storedAt) warmSnapshot = { payload, storedAt };
-      // Legacy and compressed snapshots are both readable. Reads never rewrite cache rows.
-      lastSnapshotObservation = { asOf: payload.fetchedAt, storedAt };
-    } catch (error) {
-      console.warn("[markets-cache] read failed", error);
-    }
-  })().finally(() => { sharedSnapshotRead = null; });
-  return sharedSnapshotRead;
-}
-
-async function persistSharedMarketSnapshot(payload: MarketsPayload): Promise<void> {
-  if (!payload.opportunities.length) return;
-  const compact = compactBoardPayload(payload);
-  const board = encodeSharedMarketSnapshot(compact, "board");
-  await getDb().execute(sql`
-    INSERT INTO market_feed_cache (id, payload, stored_at)
-    VALUES ('global', ${encodeSharedMarketSnapshot(payload)}::jsonb, now()),
-           (${BOARD_CACHE_ID}, ${board}::jsonb, now())
-    ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, stored_at = excluded.stored_at
-  `);
-}
 
 const modelSnapshotCache = new Map<
   string,
@@ -875,20 +789,6 @@ async function computeMarketOpportunities(
   };
 }
 
-function emptySnapshot(maxAgeMs = 10 * 60_000): MarketsPayload {
-  const snapshot = snapshotMetadata(lastSnapshotObservation?.asOf ?? null, lastSnapshotObservation?.storedAt ?? 0, maxAgeMs);
-  return { opportunities: [], providers: [], fetchedAt: snapshot.asOf ?? new Date().toISOString(), fixtureMode: false, stale: true, snapshot };
-}
-function observedPayload(payload: MarketsPayload, storedAt: number, maxAgeMs: number, includeArchived = false): MarketsPayload {
-  const snapshot = snapshotMetadata(payload.fetchedAt, storedAt, maxAgeMs, Date.now(), Boolean(payload.stale));
-  const now = Date.now();
-  const visible = snapshot.status !== "unavailable" && (includeArchived || snapshot.eligible);
-  // Old cache rows without a proven kickoff are not current pregame evidence.
-  const opportunities = visible ? payload.opportunities.filter(row => !row.isLive &&
-    !!row.scheduledKickoffAt && Date.parse(row.scheduledKickoffAt) > now) : [];
-  return { ...payload, stale: !snapshot.eligible, snapshot, opportunities };
-}
-
 async function refreshSnapshot(options: MarketCollectionOptions = {}): Promise<MarketsPayload> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
@@ -910,10 +810,8 @@ async function refreshSnapshot(options: MarketCollectionOptions = {}): Promise<M
           const previous = await getMarketOpportunities();
           return { ...previous, stale: true, snapshot: previous.snapshot ? { ...previous.snapshot, eligible: false, status: previous.snapshot.status === "fresh" ? "stale" : previous.snapshot.status } : undefined };
         }
-        await timedStage("publish", () => persistSharedMarketSnapshot(payload));
-        warmSnapshot = { payload, storedAt: Date.now() };
-        lastSnapshotObservation = { asOf: payload.fetchedAt, storedAt: warmSnapshot.storedAt };
-        return observedPayload(payload, warmSnapshot.storedAt, 10 * 60_000);
+        const storedAt=await timedStage("publish", () => persistSharedMarketSnapshot(payload));
+        return observedPayload(payload, storedAt, 10 * 60_000);
         });
       } catch (error) {
         await lease.retryAfter(120).catch(() => undefined);
@@ -922,83 +820,6 @@ async function refreshSnapshot(options: MarketCollectionOptions = {}): Promise<M
     })().finally(() => { refreshPromise = null; });
   }
   return refreshPromise;
-}
-
-export async function getMarketOpportunities(maxAgeMs = 10 * 60_000, includeArchived = false, forceRead = false): Promise<MarketsPayload> {
-  // A timestamp predicate keeps unchanged compressed snapshots out of the worker.
-  // Poll the lightweight index even while the previous snapshot is usable.
-  await restoreSharedMarketSnapshot(forceRead);
-  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SNAPSHOT_RETENTION_MS) {
-    const observed = observedPayload(warmSnapshot.payload, warmSnapshot.storedAt, maxAgeMs, includeArchived);
-    return { ...observed, opportunities: observed.opportunities.filter(market => market.canonical?.family !== "moneyline" && market.canonical?.family !== "passing_interceptions") };
-  }
-  // Never serve an expired slate or start expensive computation on a read.
-  return emptySnapshot(maxAgeMs);
-}
-
-let compactSnapshot: { payload: MarketsPayload; storedAt: number } | null = null;
-let compactRead: Promise<void> | null = null;
-let compactCheckedAt = 0;
-export async function getBoardMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<MarketsPayload> {
-  const now = Date.now();
-  if (now - compactCheckedAt >= 30_000 || !compactCheckedAt) {
-    if (!compactRead) {
-      compactCheckedAt = now;
-      compactRead = (async () => {
-        try {
-          const rows = await getDb().execute(sql`
-            SELECT g.stored_at AS global_at, b.stored_at,
-              CASE WHEN b.stored_at = g.stored_at AND date_trunc('milliseconds', b.stored_at) > ${new Date(compactSnapshot?.storedAt ?? 0).toISOString()}::timestamptz THEN b.payload ELSE NULL END AS payload
-            FROM market_feed_cache g LEFT JOIN market_feed_cache b ON b.id = ${BOARD_CACHE_ID}
-            WHERE g.id='global' AND g.stored_at >= now() - make_interval(secs => ${SNAPSHOT_RETENTION_MS / 1000})
-          `);
-          const row = rows[0];
-          if (!row) { compactSnapshot=null; return; }
-          const storedAt = Date.parse(String(row.stored_at));
-          if (!Number.isFinite(storedAt) || storedAt !== Date.parse(String(row.global_at))) { compactSnapshot=null; return; }
-          if (row.payload == null) return;
-          const payload = decodeSharedMarketSnapshot(row.payload);
-          if (payload && Array.isArray(payload.opportunities) && Number.isFinite(storedAt) && storedAt <= Date.now()+60_000) {
-            compactSnapshot = { payload, storedAt };
-          }
-        } catch { console.warn("[board-cache] read failed"); }
-      })().finally(() => { compactRead = null; });
-    }
-  }
-  if (compactRead) await compactRead;
-  if (compactSnapshot && Date.now()-compactSnapshot.storedAt <= SNAPSHOT_RETENTION_MS) {
-    const observed = observedPayload(compactSnapshot.payload, compactSnapshot.storedAt, maxAgeMs, true);
-    return { ...observed, opportunities: observed.opportunities.filter(m => m.canonical?.family !== "moneyline" && m.canonical?.family !== "passing_interceptions") };
-  }
-  // Upgrade compatibility only: no write, no external collection.
-  return compactBoardPayload(await getMarketOpportunities(maxAgeMs, true));
-}
-
-// The public scheduler only needs a few fields to decide if maintenance is due.
-// Do not transfer the full market snapshot for a heartbeat.
-export async function getMarketSnapshotSummary(maxAgeMs = 10 * 60_000) {
-  try {
-    const rows = await getDb().execute(sql`
-      SELECT payload->'summary' AS summary, stored_at
-      FROM market_feed_cache WHERE id = 'global'
-        AND stored_at >= now() - make_interval(secs => ${SNAPSHOT_RETENTION_MS / 1000})
-    `);
-    const row = rows[0] as Record<string, unknown> | undefined;
-    if (!row) return { ...summarizeMarketSnapshot(emptySnapshot(maxAgeMs)), stale: true, snapshot: emptySnapshot(maxAgeMs).snapshot };
-    const storedAt = row.stored_at instanceof Date ? row.stored_at.getTime() : Date.parse(String(row.stored_at ?? ''));
-    const summary = row.summary as ReturnType<typeof summarizeMarketSnapshot> | undefined;
-    if (summary && Number.isFinite(storedAt) && storedAt <= Date.now() + 60_000 &&
-        typeof summary.fetchedAt === 'string' && typeof summary.ratedCount === 'number' && Array.isArray(summary.providers)) {
-      const snapshot = snapshotMetadata(summary.fetchedAt, storedAt, maxAgeMs);
-      return { ...summary, ratedCount: snapshot.status === "expired" || snapshot.status === "unavailable" ? 0 : summary.ratedCount, stale: !snapshot.eligible, snapshot };
-    }
-    // Compatibility with old snapshots; the normal restore path upgrades them.
-    const payload = await getMarketOpportunities(maxAgeMs);
-    return { ...summarizeMarketSnapshot(payload), stale: Boolean(payload.stale), snapshot: payload.snapshot };
-  } catch (error) {
-    console.warn('[markets-cache] summary read failed', error);
-    return { ...summarizeMarketSnapshot(emptySnapshot(maxAgeMs)), stale: true, snapshot: emptySnapshot(maxAgeMs).snapshot };
-  }
 }
 
 export async function getFreshMarketOpportunities(options: MarketCollectionOptions = {}) {

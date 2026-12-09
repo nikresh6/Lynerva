@@ -1,0 +1,5 @@
+import {describe,it,expect} from "vitest";
+import {selectBoard} from "./board-read-model";
+import type {MarketOpportunity} from "./types";
+const row=(i:number)=>({platform:"kalshi",platformMarketId:String(i),canonical:{matchup:"CHI-GB",family:"receiving_yards",subject:"Player "+i,statistic:"receiving_yards",parseConfidence:"high"},model:{probabilityBps:6000,evidence:{seasonHits:5,seasonGames:10}},recommendedSide:"yes",recommendedProbabilityBps:6000,executablePriceBps:5000,edgeBps:1000,lynervaScore:100-i,freshness:"fresh",isLive:false,marketTitle:"Player "+i,eventTitle:"CHI-GB",outcomeLabel:"Player "+i}) as unknown as MarketOpportunity;
+describe("mobile board budget",()=>{it("returns only 12 groups initially and preserves full browse coverage",()=>{const rows=Array.from({length:45},(_,i)=>row(i));const result=selectBoard(rows,new URLSearchParams(),false);expect(result.displayedCount).toBe(12);expect(result.opportunities.length).toBe(12);expect(result.totalGroups).toBe(45);expect(selectBoard(rows,new URLSearchParams("limit=24"),false).displayedCount).toBe(24);});});

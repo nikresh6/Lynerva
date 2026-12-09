@@ -44,8 +44,8 @@ export function usePlayerVisuals(names: string[]) {
     // batches are allowed to complete when a consumer unmounts.
     const batches:string[][]=[];
     for(let i=0;i<missing.length;i+=60)batches.push(missing.slice(i,i+60));
-    void Promise.allSettled(batches.map(loadVisualBatch)).then(()=>{if(!disposed)setVersion(v=>v+1);});
-    return()=>{disposed=true;};
+    const timer=window.setTimeout(()=>{void(async()=>{for(const batch of batches){if(disposed)break;await loadVisualBatch(batch).catch(()=>undefined);if(!disposed)setVersion(v=>v+1);}})();},700);
+    return()=>{disposed=true;window.clearTimeout(timer);};
   }, [stableNames]);
 
   return useMemo(() => {

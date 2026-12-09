@@ -1,5 +1,6 @@
 // Existing Neon scheduler, authenticated dispatch only. No public read triggers collection.
-const origin = "https://huddlemark-nik-s-projects-858335de.vercel.app";
+// Use the public production domain, not a team/deployment alias.
+const origin = "https://huddlemark.vercel.app";
 const routes = new Map([
   ["/markets", "/api/cron/markets"],
   ["/nflverse", "/api/cron/nflverse"],
@@ -22,10 +23,14 @@ export default {
         signal: AbortSignal.timeout(60_000),
       });
       if (!reply.ok) {
-        console.error("[huddlemark-scheduler] failed", route, reply.status);
+        console.error("[huddlemark-scheduler] failed", route, reply.status, reply.headers.get("x-vercel-error") ?? "no-platform-code");
         return Response.json({ ok: false, job: route, status: reply.status }, { status: 502 });
       }
       const result = await reply.json();
+      if((path==="/markets"||path==="/scorecards")&&(reply.status!==202||result.accepted!==true)){
+        console.error("[huddlemark-scheduler] unexpected acknowledgment",route,reply.status);
+        return Response.json({ok:false,job:route,status:reply.status},{status:502});
+      }
       console.info("[huddlemark-scheduler] dispatch acknowledged", route, reply.status, result.accepted ?? null);
       return Response.json({ ok: true, job: route, status: reply.status });
     } catch (error) {
