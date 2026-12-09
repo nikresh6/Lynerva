@@ -1,4 +1,5 @@
 import "server-only";
+import { easternKickoff } from "./schedule";
 import { withJobTelemetry } from "@/lib/operations/job-telemetry";
 import { trackedFetch } from "@/lib/operations/metrics";
 
@@ -60,10 +61,7 @@ async function fetchCsv(url: string) {
 }
 
 function kickoff(row: CsvRow) {
-  const date = row.gameday;
-  const time = row.gametime || "12:00";
-  const parsed = new Date(`${date}T${time}:00-05:00`);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  return easternKickoff(row.gameday, row.gametime || "13:00");
 }
 
 export async function ingestNflverseSeason(season: number) {
@@ -249,12 +247,12 @@ export async function ingestNflverseSeason(season: number) {
 }
 
 export async function refreshNflHistoryIfDue(season: number) {
-  const lease = await acquireJobLease(`nflverse:${season}`, 12 * 60 * 60);
+  const lease = await acquireJobLease(`nflverse:${season}`, 24 * 60 * 60);
   if (!lease) return { skipped: true };
   try {
     return await withJobTelemetry("nflverse-ingest", () => ingestNflverseSeason(season));
   } catch (error) {
-    await lease.retryAfter(600).catch(() => undefined);
+    // Preserve the daily attempt cap even after provider failure.
     throw error;
   }
 }

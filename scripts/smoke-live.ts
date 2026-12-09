@@ -408,8 +408,8 @@ async function main() {
   if (picks.length === 0) {
     console.warn("Live smoke note: no current-season-only top picks are available yet.");
   }
-  if (currentEspnGame?.state === "in" && livePricedMarkets.length === 0) {
-    throw new Error("Live smoke failed: live game exists but there are zero executable modeled live markets.");
+  if (livePricedMarkets.length > 0) {
+    throw new Error("Pregame research feed included live markets.");
   }
   if (pregamePicks.length === 0) {
     console.warn("Live smoke note: the current-season sample is too thin for quality pregame picks.");
@@ -420,14 +420,8 @@ async function main() {
   if (!pregameBuild) {
     console.warn("Live smoke note: no qualified current-season pregame combination is available yet.");
   }
-  if (
-    payload.providers.length > 0 &&
-    currentOpenGames.length > 0 &&
-    gameMarkets.length === 0
-  ) {
-    throw new Error(
-      `Live smoke failed: ESPN shows ${currentOpenGames.length} current NFL games but the populated market snapshot exposed zero Kalshi moneylines.`,
-    );
+  if (gameMarkets.length > 0) {
+    throw new Error("Excluded moneyline markets leaked into the pregame research feed.");
   }
   if (unwantedGameMarkets.length > 0) {
     throw new Error(

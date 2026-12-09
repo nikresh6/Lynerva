@@ -100,15 +100,15 @@ function FeedStatus({ data }: { data: ReturnType<typeof useBoardMarkets> }) {
       <span className="feed-pill text-muted">
         <span className={refreshing ? "refresh-dot is-refreshing" : "refresh-dot"} />
         {refreshing
-          ? "Refreshing live odds"
+          ? "Checking saved research"
           : `${ratedCount} markets rated · ${displayedCount} ranked picks`}
       </span>
       <span className="feed-pill text-muted">
-        Odds refreshed {fetchedAt ? relativeTime(fetchedAt) : "just now"}
+        Observation {data.snapshot?.asOf ? relativeTime(data.snapshot.asOf) : fetchedAt && !data.snapshot ? relativeTime(fetchedAt) : "unavailable"}
       </span>
       {stale ? (
         <span className="feed-pill border-warning/30 bg-warning-bg text-warning">
-          Saved prices · verify current Kalshi quotes before wagering
+          Saved research observation · not current market quotes
         </span>
       ) : null}
       {error ? (
@@ -146,7 +146,7 @@ function MarketSyncState({
           <p className="mt-1 max-w-xl text-xs leading-5 text-muted">
             {hasResultsShortlist
               ? "Results picks are ready. Waiting for the current market feed so we can show their cards."
-              : "Refreshing market prices and projections. Your picks will appear when the feed is ready."}
+              : "Checking the saved research feed. Collection runs independently on its schedule."}
           </p>
         </div>
       </div>
@@ -559,7 +559,13 @@ export function MarketExplorer({
         </div>
       ) : null}
 
-      {opportunities.length === 0 &&
+      {board.stale && board.snapshot && !loading ? (
+        <section className="rounded-xl border bg-surface p-4">
+          <h2 className="text-sm font-semibold">Saved research snapshot</h2>
+          <p className="mt-1 text-xs text-muted">{board.snapshot.asOf ? "Captured " + new Date(board.snapshot.asOf).toLocaleString() + ". " : "No verified observation yet. "}The next scheduled collection runs independently. Saved observations are not current quotes.</p>
+          {visible.length ? <div className="mt-3 divide-y">{visible.map(m => <div key={m.platformMarketId + ":" + (m.recommendedSide ?? "")} className="grid grid-cols-[1fr_auto] gap-3 py-3 text-xs"><div><p className="font-medium">{m.canonical?.subject ?? m.marketTitle}</p><p className="text-muted">{m.marketTitle}</p></div><div className="text-right tabular-nums text-muted"><p>{m.executablePriceBps == null ? "Unavailable" : (m.executablePriceBps / 100).toFixed(1) + "¢ saved"}</p><p>{m.modelObservation?.capturedAt ? "Model " + relativeTime(m.modelObservation.capturedAt) : "Historical model"}</p></div></div>)}</div> : <p className="mt-3 text-xs text-muted">No saved upcoming observations for these filters.</p>}
+        </section>
+      ) : opportunities.length === 0 &&
       (loading || refreshing || Boolean(error) || resultsStarKeys.size > 0) ? (
         <MarketSyncState
           hasResultsShortlist={resultsStarKeys.size > 0}

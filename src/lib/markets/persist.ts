@@ -61,11 +61,11 @@ function stateSignature(parts: unknown[]) {
   return JSON.stringify(parts);
 }
 
-export async function persistMarkets(payload: MarketsPayload, options: { snapshotOnly?: boolean } = {}) {
+export async function persistMarkets(payload: MarketsPayload, options: { snapshotOnly?: boolean; captureSourceProjections?: boolean } = {}) {
   return withJobTelemetry("prediction-persistence", () => persistMarketsInner(payload, options));
 }
 
-async function persistMarketsInner(payload: MarketsPayload, options: { snapshotOnly?: boolean }) {
+async function persistMarketsInner(payload: MarketsPayload, options: { snapshotOnly?: boolean; captureSourceProjections?: boolean }) {
   const db = getDb();
   const now = new Date();
   let listingsStored = 0;
@@ -90,6 +90,7 @@ async function persistMarketsInner(payload: MarketsPayload, options: { snapshotO
   const eligiblePregameOpportunities = payload.opportunities.filter(
     (opportunity) =>
       !opportunity.isLive &&
+      (!opportunity.scheduledKickoffAt || Date.parse(opportunity.scheduledKickoffAt) > now.getTime()) &&
       opportunity.model.probabilityBps !== null &&
       opportunity.executablePriceBps !== null &&
       opportunity.edgeBps !== null,
@@ -169,7 +170,7 @@ async function persistMarketsInner(payload: MarketsPayload, options: { snapshotO
     }
   >();
 
-  for (const opportunity of payload.opportunities) {
+  for (const opportunity of options.captureSourceProjections === false ? [] : eligiblePregameOpportunities) {
     const components = opportunity.model.components;
     const season = components?.projectionSeason;
     const week = components?.projectionWeek;
@@ -211,7 +212,7 @@ async function persistMarketsInner(payload: MarketsPayload, options: { snapshotO
   }
 
   const projectionWindows = new Map<string, { season: number; week: number }>();
-  for (const opportunity of payload.opportunities) {
+  for (const opportunity of options.captureSourceProjections === false ? [] : eligiblePregameOpportunities) {
     const season = opportunity.model.components?.projectionSeason;
     const week = opportunity.model.components?.projectionWeek;
     if (!season || !week || opportunity.isLive) continue;
@@ -586,6 +587,7 @@ async function persistMarketsInner(payload: MarketsPayload, options: { snapshotO
     for (const { opportunity, normalizedId, listingId } of prepared) {
       if (
         !normalizedId ||
+        (opportunity.scheduledKickoffAt && Date.parse(opportunity.scheduledKickoffAt) <= Date.now()) ||
         opportunity.model.probabilityBps === null ||
         opportunity.executablePriceBps === null ||
         opportunity.edgeBps === null
@@ -633,6 +635,9 @@ async function persistMarketsInner(payload: MarketsPayload, options: { snapshotO
         opportunityScore: opportunity.opportunityScore ?? 0,
         sampleSize: opportunity.model.evidence.sampleSize,
         features: {
+          quoteObservedAt: opportunity.updatedAt,
+          modelObservedAt: opportunity.modelObservation?.capturedAt ?? null,
+          collectionKind: payload.collectionKind ?? null,
           threshold: opportunity.canonical?.threshold ?? null,
           recommendedSide: opportunity.recommendedSide,
           recommendedProbabilityBps,

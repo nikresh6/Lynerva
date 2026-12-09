@@ -1,12 +1,13 @@
 import "server-only";
 import { metricCount, metricMemory, metricOutcome, timedStage } from "@/lib/operations/metrics";
 import { withJobTelemetry } from "@/lib/operations/job-telemetry";
-import { ACTIVE_SNAPSHOT_MS, SNAPSHOT_RETENTION_MS, snapshotMetadata, type SnapshotMetadata } from "./snapshot-policy";
+import { SNAPSHOT_RETENTION_MS, snapshotMetadata, type SnapshotMetadata } from "./snapshot-policy";
 
 import { sql } from "drizzle-orm";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { getDb } from "@/db";
 import { acquireJobLease } from "@/lib/background/job-lease";
+import { recoverModelObservation, type ModelObservation } from "./model-observation";
 
 import { fetchKalshiNflMarkets } from "@/lib/kalshi";
 import { estimateMarket } from "@/lib/model";
@@ -48,6 +49,7 @@ export interface MarketsPayload {
   /** True when displaying the latest saved feed while refreshing live quotes. */
   stale?: boolean;
   snapshot?: SnapshotMetadata;
+  collectionKind?: "full" | "quotes";
 }
 
 interface NormalizedItem {
@@ -61,7 +63,6 @@ let warmSnapshot: { payload: MarketsPayload; storedAt: number } | null = null;
 let refreshPromise: Promise<MarketsPayload> | null = null;
 
 // Cold Vercel workers read the same recent, non-empty PostgreSQL snapshot.
-const SHARED_SNAPSHOT_MAX_AGE_MS = ACTIVE_SNAPSHOT_MS;
 let lastSnapshotObservation: { asOf: string; storedAt: number } | null = null;
 const SHARED_SNAPSHOT_READ_INTERVAL_MS = 120_000;
 const SHARED_SNAPSHOT_MAX_DECODE_BYTES = 128 * 1024 * 1024;
@@ -107,7 +108,7 @@ async function restoreSharedMarketSnapshot(): Promise<void> {
   sharedSnapshotRead = (async () => {
     try {
       const rows = await getDb().execute(
-        sql`SELECT CASE WHEN stored_at >= now() - interval '35 minutes' THEN payload ELSE NULL END AS payload,
+        sql`SELECT payload,
           payload->'summary' AS summary, stored_at FROM market_feed_cache WHERE id = 'global'
           AND stored_at >= now() - make_interval(secs => ${SNAPSHOT_RETENTION_MS / 1000})
           AND date_trunc('milliseconds', stored_at) > ${new Date(Math.max(warmSnapshot?.storedAt ?? 0, lastSnapshotObservation?.storedAt ?? 0)).toISOString()}::timestamptz`,
@@ -121,7 +122,7 @@ async function restoreSharedMarketSnapshot(): Promise<void> {
       const payload = decodeSharedMarketSnapshot(record?.payload);
       if (!payload || !Array.isArray(payload.opportunities) || !payload.opportunities.length ||
           !Number.isFinite(storedAt) || storedAt > Date.now() + 60_000 ||
-          Date.now() - storedAt > SHARED_SNAPSHOT_MAX_AGE_MS) return;
+          Date.now() - storedAt > SNAPSHOT_RETENTION_MS) return;
       if (!warmSnapshot || storedAt > warmSnapshot.storedAt) warmSnapshot = { payload, storedAt };
       // Legacy and compressed snapshots are both readable. Reads never rewrite cache rows.
       lastSnapshotObservation = { asOf: payload.fetchedAt, storedAt };
@@ -141,11 +142,6 @@ async function persistSharedMarketSnapshot(payload: MarketsPayload): Promise<voi
   `);
 }
 
-const matchupSnapshots = new Map<
-  string,
-  { payload: MarketsPayload; storedAt: number }
->();
-const matchupRefreshPromises = new Map<string, Promise<MarketsPayload>>();
 const modelSnapshotCache = new Map<
   string,
   {
@@ -156,9 +152,6 @@ const modelSnapshotCache = new Map<
 
 const MODEL_SNAPSHOT_CACHE_MAX = 250;
 const MODEL_SNAPSHOT_CACHE_MAX_AGE_MS = 2 * 60_000;
-const MATCHUP_SNAPSHOT_CACHE_MAX = 24;
-const MATCHUP_SNAPSHOT_CACHE_MAX_AGE_MS = 10 * 60_000;
-
 function pruneModelSnapshotCache(now = Date.now()) {
   for (const [key, entry] of modelSnapshotCache) {
     if (now - entry.storedAt > MODEL_SNAPSHOT_CACHE_MAX_AGE_MS) {
@@ -171,20 +164,6 @@ function pruneModelSnapshotCache(now = Date.now()) {
     .sort((first, second) => first[1].storedAt - second[1].storedAt)
     .slice(0, modelSnapshotCache.size - MODEL_SNAPSHOT_CACHE_MAX);
   for (const [key] of oldest) modelSnapshotCache.delete(key);
-}
-
-function pruneMatchupSnapshots(now = Date.now()) {
-  for (const [key, entry] of matchupSnapshots) {
-    if (now - entry.storedAt > MATCHUP_SNAPSHOT_CACHE_MAX_AGE_MS) {
-      matchupSnapshots.delete(key);
-    }
-  }
-
-  if (matchupSnapshots.size <= MATCHUP_SNAPSHOT_CACHE_MAX) return;
-  const oldest = [...matchupSnapshots.entries()]
-    .sort((first, second) => first[1].storedAt - second[1].storedAt)
-    .slice(0, matchupSnapshots.size - MATCHUP_SNAPSHOT_CACHE_MAX);
-  for (const [key] of oldest) matchupSnapshots.delete(key);
 }
 
 async function mapWithConcurrency<T, R>(
@@ -315,19 +294,25 @@ function bestExecutableSide(input: {
       };
 }
 
+export type MarketCollectionOptions = {
+  pregameSchedule?: NflScheduleGame[];
+  quoteOnly?: boolean;
+  modelMaxAgeMs?: number;
+};
+const OBSERVATION_REVISION = process.env.VERCEL_GIT_COMMIT_SHA ?? "scheduled-model-v1";
 async function computeMarketOpportunities(
-  matchupFilter?: string,
+  options: MarketCollectionOptions = {},
 ): Promise<MarketsPayload> {
   // Live market keys include clock and score state. Without eviction, every
   // live refresh leaves a new model estimate resident forever.
   pruneModelSnapshotCache();
-  pruneMatchupSnapshots();
+
 
   const fixtureMode =
     process.env.NODE_ENV !== "production" &&
     process.env.USE_MARKET_FIXTURES === "true";
 
-  const liveGamesPromise = getActiveNflSlateGames();
+  const liveGamesPromise = options.quoteOnly ? Promise.resolve([] as LiveNflGame[]) : getActiveNflSlateGames();
   const providerPromise = fixtureMode
     ? Promise.resolve([
         {
@@ -346,6 +331,10 @@ async function computeMarketOpportunities(
     liveGamesPromise,
   ]);
 
+  // Never publish a partially fetched or preserved old provider response as new.
+  if (!fixtureMode && providers.some(p => p.error || Date.now() - Date.parse(p.fetchedAt) > 5 * 60_000)) {
+    throw new Error("Market provider unavailable or stale");
+  }
   const coarseProviders = providers.map((provider) => ({
     ...provider,
     markets: provider.markets.filter(isSingleLegNflProviderMarket),
@@ -373,29 +362,7 @@ async function computeMarketOpportunities(
     rated: 0,
     priced: 0,
   };
-  const normalizedMatchupFilter = matchupFilter
-    ? matchupFilter
-        .split(/[^A-Za-z]+/)
-        .map((team) => team.trim().toUpperCase())
-        .filter(Boolean)
-        .map((team) => (team === "WSH" ? "WAS" : team === "JAC" ? "JAX" : team === "LA" ? "LAR" : team))
-        .toSorted()
-        .join("-")
-    : null;
-  const providerMarkets = normalizedMatchupFilter
-    ? allProviderMarkets.filter((market) => {
-        const canonical = normalizeMarket(market);
-        if (!canonical?.matchup) return false;
-        const key = canonical.matchup
-          .split(/[^A-Za-z]+/)
-          .map((team) => team.trim().toUpperCase())
-          .filter(Boolean)
-          .map((team) => (team === "WSH" ? "WAS" : team === "JAC" ? "JAX" : team === "LA" ? "LAR" : team))
-          .toSorted()
-          .join("-");
-        return key === normalizedMatchupFilter;
-      })
-    : allProviderMarkets;
+  const providerMarkets = allProviderMarkets;
 
   diagnostic.providerMarkets = providerMarkets.length;
 
@@ -512,7 +479,21 @@ async function computeMarketOpportunities(
     return items;
   };
 
-  let normalized = normalizeWithSchedule(null);
+  let normalized = options.pregameSchedule ? providerMarkets.flatMap(market => {
+    const canonical = normalizeMarket(market);
+    if (!canonical || !canonical.matchup || ["spread","game_total","moneyline","passing_interceptions"].includes(canonical.family)) return [];
+    const date = marketGameDate(market, canonical.settlementDate);
+    if (!date) return [];
+    // The stored NFL schedule is authoritative for the pregame collection window.
+    const scheduleGame = findEligibleScheduleGame({ ...canonical, settlementDate: date }, options.pregameSchedule!.filter(game => game.gameday === date));
+    if (!scheduleGame || Date.parse(scheduleGame.kickoffAt) <= Date.now()) return [];
+    const match = findCurrentRegularSeasonGame(canonical.matchup, liveGames);
+    const matchingDate = match && Math.abs(Date.parse(match.startsAt) - Date.parse(scheduleGame.kickoffAt)) <= 12 * 60 * 60_000;
+    // A verified same-day schedule conflict must not lead to a post-kickoff model.
+    if (matchingDate && (match.state !== "pre" || Math.abs(Date.parse(match.startsAt) - Date.parse(scheduleGame.kickoffAt)) > 5 * 60_000 || Date.parse(match.startsAt) <= Date.now())) return [];
+    const liveGame = matchingDate ? match : null;
+    return [{ market, canonical, scheduleGame: liveGame ? { ...scheduleGame, gameId: liveGame.id } : scheduleGame, liveGame }];
+  }) : normalizeWithSchedule(null);
   diagnostic.normalizedInitial = normalized.length;
 
   const completeMoneylinePairs = (items: NormalizedItem[]) => {
@@ -588,7 +569,7 @@ async function computeMarketOpportunities(
   // market providers are healthy. Do not turn that transient scoreboard
   // outage into an empty Lynerva feed. Fall back to the public nflverse
   // regular-season schedule only when ESPN produced no usable mappings.
-  if (normalized.length === 0 && providerMarkets.length > 0) {
+  if (!options.pregameSchedule && normalized.length === 0 && providerMarkets.length > 0) {
     try {
       normalized = normalizeWithSchedule(await loadNflSchedule(), true);
     } catch (error) {
@@ -609,7 +590,18 @@ async function computeMarketOpportunities(
   // fully tradable. Treat that real NO book as the missing team's executable
   // moneyline rather than silently dropping one side of the game.
   diagnostic.executable = executableNormalized.length;
-  const modeled = completeMoneylinePairs(executableNormalized);
+  const previousById = new Map((options.quoteOnly ? warmSnapshot?.payload.opportunities ?? [] : []).map(row => [marketKey(row), row]));
+  const reusedById = new Map<string, NonNullable<ReturnType<typeof recoverModelObservation>>>();
+  const modeled = completeMoneylinePairs(executableNormalized).filter(item => {
+    if (!options.quoteOnly) return true;
+    const key = marketKey(item.market);
+    const kickoff = item.scheduleGame?.kickoffAt;
+    if (!kickoff) return false;
+    const reused = recoverModelObservation(previousById.get(key), item.canonical, kickoff, OBSERVATION_REVISION, Date.now(), options.modelMaxAgeMs ?? 0);
+    if (!reused) { metricCount("deferredNewOrExpiredModels"); return false; }
+    reusedById.set(key, reused);
+    return true;
+  });
   diagnostic.modeled = modeled.length;
   const accepted = new Set(
     modeled.map((item) => marketKey(item.market)),
@@ -631,6 +623,9 @@ async function computeMarketOpportunities(
     modeled,
     12,
     async (item) => {
+      const reused = reusedById.get(marketKey(item.market));
+      if (reused) { metricCount("reusedModelObservations"); return reused; }
+      const started = new Date().toISOString();
       const liveKey =
         item.liveGame?.state === "in"
           ? `:${item.liveGame.period}:${item.liveGame.clock}:${item.liveGame.home.score}:${item.liveGame.away.score}`
@@ -651,16 +646,19 @@ async function computeMarketOpportunities(
           : playerMarket
             ? 90_000
             : 5 * 60_000;
-      if (cached && Date.now() - cached.storedAt < modelCacheTtl) {
-        return cached.estimate;
-      }
-      const estimate = await estimateMarket(
-        item.canonical,
-        item.scheduleGame,
-        item.liveGame,
-      );
-      modelSnapshotCache.set(key, { estimate, storedAt: Date.now() });
-      return estimate;
+      // A scheduled full cycle explicitly collects a new model observation.
+      // Within the legacy path the short process-local cache remains available.
+      const reusableCached = !options.pregameSchedule && cached && Date.now() - cached.storedAt < modelCacheTtl ? cached : null;
+      const estimate = reusableCached?.estimate ?? await estimateMarket(item.canonical, item.scheduleGame, item.liveGame);
+      if (!reusableCached) modelSnapshotCache.set(key, { estimate, storedAt: Date.now() });
+      const observation: ModelObservation = {
+        capturedAt: reusableCached ? new Date(reusableCached.storedAt).toISOString() : started,
+        kickoffAt: item.scheduleGame?.kickoffAt ?? "",
+        prePriceProbabilityBps: estimate.probabilityBps,
+        prePriceFactorCount: estimate.factors.length,
+        revision: OBSERVATION_REVISION,
+      };
+      return { estimate, observation };
     },
   );
 
@@ -724,7 +722,7 @@ async function computeMarketOpportunities(
   const now = Date.now();
   const opportunities = modeled.map(
     (item, index): MarketOpportunity => {
-      const model = models[index];
+      const { estimate: model, observation } = models[index];
       const market = item.market;
       const live = item.liveGame?.state === "in";
 
@@ -819,6 +817,8 @@ async function computeMarketOpportunities(
 
       return {
         ...market,
+        scheduledKickoffAt: item.scheduleGame?.kickoffAt ?? null,
+        modelObservation: observation,
         isLive: live,
         canonical: item.canonical,
         model: pricedModel,
@@ -849,7 +849,7 @@ async function computeMarketOpportunities(
         arbitrage: peer?.arbitrage ?? null,
       };
     },
-  );
+  ).filter(row => !options.pregameSchedule || (!row.isLive && !!row.scheduledKickoffAt && Date.parse(row.scheduledKickoffAt) > Date.now()));
 
   diagnostic.opportunities = opportunities.length;
   diagnostic.rated = opportunities.filter(
@@ -861,8 +861,9 @@ async function computeMarketOpportunities(
   return {
     opportunities,
     providers: cleanProviders,
-    fetchedAt: new Date().toISOString(),
+    fetchedAt: providers[0]?.fetchedAt ?? new Date().toISOString(),
     fixtureMode,
+    collectionKind: options.quoteOnly ? "quotes" : "full",
   };
 }
 
@@ -870,12 +871,17 @@ function emptySnapshot(maxAgeMs = 10 * 60_000): MarketsPayload {
   const snapshot = snapshotMetadata(lastSnapshotObservation?.asOf ?? null, lastSnapshotObservation?.storedAt ?? 0, maxAgeMs);
   return { opportunities: [], providers: [], fetchedAt: snapshot.asOf ?? new Date().toISOString(), fixtureMode: false, stale: true, snapshot };
 }
-function observedPayload(payload: MarketsPayload, storedAt: number, maxAgeMs: number): MarketsPayload {
+function observedPayload(payload: MarketsPayload, storedAt: number, maxAgeMs: number, includeArchived = false): MarketsPayload {
   const snapshot = snapshotMetadata(payload.fetchedAt, storedAt, maxAgeMs, Date.now(), Boolean(payload.stale));
-  return { ...payload, stale: !snapshot.eligible, snapshot, opportunities: snapshot.status === "expired" || snapshot.status === "unavailable" ? [] : payload.opportunities };
+  const now = Date.now();
+  const visible = snapshot.status !== "unavailable" && (includeArchived || snapshot.eligible);
+  // Old cache rows without a proven kickoff are not current pregame evidence.
+  const opportunities = visible ? payload.opportunities.filter(row => !row.isLive &&
+    !!row.scheduledKickoffAt && Date.parse(row.scheduledKickoffAt) > now) : [];
+  return { ...payload, stale: !snapshot.eligible, snapshot, opportunities };
 }
 
-async function refreshSnapshot(): Promise<MarketsPayload> {
+async function refreshSnapshot(options: MarketCollectionOptions = {}): Promise<MarketsPayload> {
   if (!refreshPromise) {
     refreshPromise = (async () => {
       // The ten-minute lease is longer than the maximum invocation duration.
@@ -887,13 +893,14 @@ async function refreshSnapshot(): Promise<MarketsPayload> {
       }
       try {
         return await withJobTelemetry("market-refresh", async () => {
-        const payload = await timedStage("compute", () => computeMarketOpportunities());
+        if (options.quoteOnly) await restoreSharedMarketSnapshot();
+        const payload = await timedStage("compute", () => computeMarketOpportunities(options));
         metricCount("marketRows", payload.opportunities.length);
         if (!payload.opportunities.length) {
           metricOutcome("skipped", "empty-provider-snapshot");
           await lease.retryAfter(120);
           const previous = await getMarketOpportunities();
-          return { ...previous, stale: true };
+          return { ...previous, stale: true, snapshot: previous.snapshot ? { ...previous.snapshot, eligible: false, status: previous.snapshot.status === "fresh" ? "stale" : previous.snapshot.status } : undefined };
         }
         await timedStage("publish", () => persistSharedMarketSnapshot(payload));
         warmSnapshot = { payload, storedAt: Date.now() };
@@ -909,12 +916,12 @@ async function refreshSnapshot(): Promise<MarketsPayload> {
   return refreshPromise;
 }
 
-export async function getMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<MarketsPayload> {
+export async function getMarketOpportunities(maxAgeMs = 10 * 60_000, includeArchived = false): Promise<MarketsPayload> {
   // A timestamp predicate keeps unchanged compressed snapshots out of the worker.
   // Poll the lightweight index even while the previous snapshot is usable.
   await restoreSharedMarketSnapshot();
-  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
-    const observed = observedPayload(warmSnapshot.payload, warmSnapshot.storedAt, maxAgeMs);
+  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SNAPSHOT_RETENTION_MS) {
+    const observed = observedPayload(warmSnapshot.payload, warmSnapshot.storedAt, maxAgeMs, includeArchived);
     return { ...observed, opportunities: observed.opportunities.filter(market => market.canonical?.family !== "moneyline" && market.canonical?.family !== "passing_interceptions") };
   }
   // Never serve an expired slate or start expensive computation on a read.
@@ -948,8 +955,8 @@ export async function getMarketSnapshotSummary(maxAgeMs = 10 * 60_000) {
   }
 }
 
-export async function getFreshMarketOpportunities() {
-  return refreshSnapshot();
+export async function getFreshMarketOpportunities(options: MarketCollectionOptions = {}) {
+  return refreshSnapshot(options);
 }
 
 function normalizeMatchupKey(value: string) {
@@ -977,55 +984,10 @@ function filterPayloadToMatchup(
   };
 }
 
-async function refreshMatchupSnapshot(matchup: string) {
-  const existing = matchupRefreshPromises.get(matchup);
-  if (existing) return existing;
-
-  const promise = withJobTelemetry("matchup-refresh", () => computeMarketOpportunities(matchup))
-    .then((payload) => {
-      pruneMatchupSnapshots();
-      matchupSnapshots.set(matchup, { payload, storedAt: Date.now() });
-      return payload;
-    })
-    .finally(() => {
-      matchupRefreshPromises.delete(matchup);
-    });
-  matchupRefreshPromises.set(matchup, promise);
-  return promise;
-}
-
-export async function getMarketOpportunitiesForMatchup(
-  matchup: string,
-): Promise<MarketsPayload> {
+export async function getMarketOpportunitiesForMatchup(matchup: string): Promise<MarketsPayload> {
   const key = normalizeMatchupKey(matchup);
-  if (!key) {
-    return {
-      opportunities: [],
-      providers: [],
-      fetchedAt: new Date().toISOString(),
-      fixtureMode: false,
-    };
-  }
-
-  // The global feed is already computed by the normal market refresh loop.
-  // Reuse it for game pages instead of rebuilding projections, injury context,
-  // and source consensus when someone clicks a game. This restores the
-  // near-instant game view while a scoped refresh happens in the background.
-  await restoreSharedMarketSnapshot();
-  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
-    const filtered = filterPayloadToMatchup(observedPayload(warmSnapshot.payload, warmSnapshot.storedAt, 10 * 60_000), key);
-    if (filtered.opportunities.length > 0) {
-      return filtered;
-    }
-  }
-
-    const cached = matchupSnapshots.get(key);
-  if (cached && Date.now() - cached.storedAt < 45_000) {
-    return cached.payload;
-  }
-  if (cached && Date.now() - cached.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) return { ...cached.payload, stale: true };
-
-  return refreshMatchupSnapshot(key);
+  const payload = await getMarketOpportunities();
+  return key ? filterPayloadToMatchup(payload, key) : { ...payload, opportunities: [] };
 }
 
 export function marketKey(market: ProviderMarket) {

@@ -40,7 +40,7 @@ function parseCsv(text: string) {
   });
 }
 
-function easternKickoff(gameday: string, gametime: string | undefined) {
+export function easternKickoff(gameday: string, gametime: string | undefined) {
   const time = gametime || "13:00";
   const [year, month, day] = gameday.split("-").map(Number);
   const [hour, minute] = time.split(":").map(Number);

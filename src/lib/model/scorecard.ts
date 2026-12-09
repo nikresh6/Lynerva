@@ -1208,13 +1208,14 @@ function withoutExpiredPreviews(weeks: WeeklyScorecard[], fresh: boolean) {
   const now = Date.now();
   return weeks.map(week => ({ ...week, picks: week.picks.filter(pick =>
     pick.trackingStatus !== "slated" ||
-    (fresh && Boolean(pick.lockAt) && Date.parse(pick.lockAt!) > now)) }))
+    (fresh && Boolean(pick.lockAt) && Date.parse(pick.lockAt!) > now &&
+      Date.parse(pick.frozenAt) <= now && now - Date.parse(pick.frozenAt) <= 8 * 60 * 60_000)) }))
     .filter(week => week.picks.length || week.settled > 0 || week.recoveryNote);
 }
 
 export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
   await restoreScorecardCache();
-  if (scorecardCache && Date.now() - scorecardCache.at < 5 * 60_000) {
+  if (scorecardCache && Date.now() - scorecardCache.at < 26 * 60 * 60_000) {
     return withoutExpiredPreviews(scorecardCache.weeks, true);
   }
   // During a worker outage, read frozen history at a bounded cadence instead
@@ -1234,7 +1235,7 @@ export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
   await restoreScorecardCache();
   // A missing/stale publication is not a verified empty shortlist.
   // The API must report an outage instead of erasing valid client stars.
-  if (!scorecardCache || Date.now() - scorecardCache.at >= 5 * 60_000) {
+  if (!scorecardCache || Date.now() - scorecardCache.at >= 26 * 60 * 60_000) {
     throw new Error("Scorecard publication unavailable or stale");
   }
   const weeks = withoutExpiredPreviews(scorecardCache.weeks, true);
@@ -1242,7 +1243,7 @@ export async function getUpcomingScorecard(): Promise<WeeklyScorecard | null> {
   return week ? { ...week, picks: week.picks.filter(pick => pick.trackingStatus === "slated") } : null;
 }
 
-export async function refreshWeeklyScorecards() {
+export async function refreshWeeklyScorecards(options: { settle?: boolean } = {}) {
   // Protect the kickoff lock separately from slower settlement and publishing.
   const lockLease = await acquireJobLease("scorecard-lock", 300);
   if (lockLease) {
@@ -1260,7 +1261,7 @@ export async function refreshWeeklyScorecards() {
     // A failed or rate-limited provider must not prevent the read model from
     // being published with the latest verified frozen rows.
     await withJobTelemetry("scorecard-publish", async () => {
-    await settleLockedScorecardPredictions().catch(error => console.warn("[scorecard-settle] failed", error));
+    if (options.settle !== false) await settleLockedScorecardPredictions().catch(error => console.warn("[scorecard-settle] failed", error));
     const weeks = await buildWeeklyScorecards(true);
     if (!weeks.length) throw new Error("Empty scorecard build; retaining last verified snapshot");
     await getDb().execute(sql`

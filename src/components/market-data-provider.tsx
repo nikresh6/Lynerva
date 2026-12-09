@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { usePathname } from "next/navigation";
+import type { SnapshotMetadata } from "@/lib/markets/snapshot-policy";
 import type { MarketOpportunity, Platform, ScoreMovement } from "@/lib/markets/types";
 
 export interface ProviderSummary {
@@ -26,6 +27,7 @@ interface MarketClientPayload {
   displayedCount: number;
   fetchedAt: string;
   stale?: boolean;
+  snapshot?: SnapshotMetadata;
 }
 
 interface MarketDataContextValue extends MarketClientPayload {
@@ -505,7 +507,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
         }
         if (!response.ok) throw new Error("Market refresh failed");
         const next = await response.json() as BoardPayload;
-        if (!next.providers.length && !next.opportunities.length) throw new Error("Market feed is warming. Retrying.");
+        if (!next.providers.length && !next.opportunities.length && !next.snapshot) throw new Error("Market feed is warming. Retrying.");
         if (disposed) return;
         const nextEtag = response.headers.get("etag");
         if (nextEtag) boardEtags.set(key, nextEtag); else boardEtags.delete(key);

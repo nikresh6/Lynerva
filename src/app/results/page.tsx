@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
-import { after } from "next/server";
 import { ResultsDashboard } from "@/components/results-dashboard";
 import {
   getWeeklyScorecards,
-  refreshWeeklyScorecards,
 } from "@/lib/model/scorecard";
 
 export const metadata: Metadata = {
@@ -15,13 +13,6 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function ResultsPage() {
-  after(async () => {
-    try {
-      await refreshWeeklyScorecards();
-    } catch (error) {
-      console.error("Weekly scorecard background refresh failed", error);
-    }
-  });
   const weeks = await getWeeklyScorecards();
   return <ResultsDashboard weeks={weeks} />;
 }

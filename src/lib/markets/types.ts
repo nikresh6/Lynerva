@@ -201,6 +201,8 @@ export interface ScoreMovement {
 }
 
 export interface MarketOpportunity extends ProviderMarket {
+  scheduledKickoffAt?: string | null;
+  modelObservation?: import("./model-observation").ModelObservation;
   canonical: CanonicalMarket | null;
   model: ModelEstimate;
   recommendedSide: MarketSide | null;

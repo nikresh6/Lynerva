@@ -73,6 +73,7 @@ function sleep(ms: number) {
 async function fetchSeriesMarkets(seriesTicker: string) {
   const markets: z.infer<typeof marketSchema>[] = [];
   let cursor = "";
+  const seenCursors = new Set<string>();
 
   try {
     do {
@@ -91,12 +92,14 @@ async function fetchSeriesMarkets(seriesTicker: string) {
       );
       markets.push(...payload.markets);
       cursor = payload.cursor;
+      if (cursor && (seenCursors.has(cursor) || seenCursors.size >= 12)) throw new Error("Kalshi pagination incomplete");
+      if (cursor) seenCursors.add(cursor);
     } while (cursor);
 
     return markets;
   } catch (error) {
     console.error(`Kalshi series fetch failed for ${seriesTicker}`, error);
-    return markets;
+    throw error;
   }
 }
 
@@ -228,9 +231,10 @@ export async function fetchKalshiNflMarkets(): Promise<ProviderResult> {
           `Kalshi refresh returned ${next.markets.length} markets vs ${relevant} current cached markets; keeping prior snapshot as possible partial response.`,
         );
         kalshiSnapshotAt = Date.now();
-        return kalshiSnapshot;
+        return { ...kalshiSnapshot, error: "Incomplete refresh; retained prior observation" };
       }
 
+      if (next.error) return next;
       kalshiSnapshot = next;
       kalshiSnapshotAt = Date.now();
       return next;
@@ -239,7 +243,7 @@ export async function fetchKalshiNflMarkets(): Promise<ProviderResult> {
       if (kalshiSnapshot) {
         console.warn("Kalshi refresh failed; serving cached snapshot.", error);
         kalshiSnapshotAt = Date.now();
-        return kalshiSnapshot;
+        return { ...kalshiSnapshot, error: "Refresh failed; retained prior observation" };
       }
       throw error;
     })
