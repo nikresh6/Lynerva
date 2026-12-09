@@ -4,6 +4,7 @@ import { readCollectionSchedule, readCollectionState, writeCollectionState } fro
 import { planCollection, MINUTE } from "./collection-policy";
 import { getFreshMarketOpportunities, type MarketsPayload } from "@/lib/markets/service";
 import { persistMarkets } from "@/lib/markets/persist";
+import { captureContextResearch } from "@/lib/model/context-research";
 import { withJobTelemetry } from "@/lib/operations/job-telemetry";
 import { metricOutcome, metricCount } from "@/lib/operations/metrics";
 
@@ -49,6 +50,9 @@ export async function runCollectionTick() {
         return { skipped: true, reason: "no-new-verified-snapshot", ...plan };
       }
       await persistPregameSnapshot(payload);
+      if(payload.collectionKind==="full"&&!payload.fixtureMode){
+        try{await captureContextResearch(payload.opportunities);}catch{metricCount("contextResearchCaptureFailures");}
+      }
       state.lastMarketSuccessAt = Date.now();
       if (plan.projectionDue) state.lastProjectionSuccessAt = Date.now();
       await writeCollectionState(state);

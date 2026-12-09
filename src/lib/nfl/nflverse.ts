@@ -1,6 +1,7 @@
 import "server-only";
 import { easternKickoff } from "./schedule";
 import { refreshDailyContext } from "./context-daily";
+import { refreshContextLearning } from "@/lib/model/context-research";
 import { withJobTelemetry } from "@/lib/operations/job-telemetry";
 import { trackedFetch } from "@/lib/operations/metrics";
 
@@ -258,6 +259,7 @@ export async function refreshNflHistoryIfDue(season: number) {
     return await withJobTelemetry("nflverse-ingest", async () => {
       const result=await ingestNflverseSeason(season);
       const context=await refreshDailyContext(season).catch(()=>({status:"unavailable"}));
+      await refreshContextLearning().catch(()=>undefined);
       return {...result,context};
     });
   } catch (error) {

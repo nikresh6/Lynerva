@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import { SourceDashboard } from "@/components/source-dashboard";
+import { ContextResearchPanel } from "@/components/context-research-panel";
+import { readContextResearchReport } from "@/lib/model/context-research";
 import { getProjectionSourcePerformance } from "@/lib/model/source-performance";
 
 export const metadata: Metadata = {
@@ -18,10 +20,10 @@ export default async function SourcesPage() {
   const season = now.getUTCMonth() < 2
     ? now.getUTCFullYear() - 1
     : now.getUTCFullYear();
-  const { performance, generatedAt } = await cachedPerformance(season);
+  const [{performance,generatedAt},report]=await Promise.all([cachedPerformance(season),readContextResearchReport()]);
 
   return (
-    <SourceDashboard
+    <><SourceDashboard
       season={performance.season}
       coverageWeek={performance.coverageWeek}
       rows={performance.rows}
@@ -29,6 +31,6 @@ export default async function SourcesPage() {
       moneylineRows={performance.moneylineRows}
       sources={performance.sources}
       generatedAt={generatedAt}
-    />
+    /><ContextResearchPanel report={report}/></>
   );
 }

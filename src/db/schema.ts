@@ -1,6 +1,7 @@
 import {
   bigint,
   boolean,
+  check,
   doublePrecision,
   index,
   integer,
@@ -11,6 +12,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 
 const createdAt = timestamp("created_at", { withTimezone: true, mode: "date" })
   .notNull()
@@ -641,4 +643,27 @@ export const nflContextDaily = pgTable("nfl_context_daily",{
  id:text("id").primaryKey(),season:integer("season").notNull(),
  capturedAt:timestamp("captured_at",{withTimezone:true,mode:"date"}).notNull(),
  payload:jsonb("payload").notNull(),
+});
+
+export const contextResearchCohorts = pgTable("context_research_cohorts",{
+ id:text("id").primaryKey(),kickoffAt:timestamp("kickoff_at",{withTimezone:true,mode:"date"}).notNull(),
+ capturedAt:timestamp("captured_at",{withTimezone:true,mode:"date"}).notNull(),candidateCount:integer("candidate_count").notNull(),
+},t=>[check("context_research_cohorts_check",sql`${t.capturedAt}<${t.kickoffAt}`)]);
+export const contextResearchForecasts = pgTable("context_research_forecasts",{
+ id:text("id").primaryKey(),cohortId:text("cohort_id").notNull().references(()=>contextResearchCohorts.id),
+ ticker:text("ticker").notNull(),family:text("family").notNull(),
+ capturedAt:timestamp("captured_at",{withTimezone:true,mode:"date"}).notNull(),kickoffAt:timestamp("kickoff_at",{withTimezone:true,mode:"date"}).notNull(),
+ baselineBps:integer("baseline_bps").notNull(),challengerBps:integer("challenger_bps"),versionId:text("version_id"),
+ features:jsonb("features").notNull(),contextId:text("context_id").notNull(),
+},t=>[index("context_research_forecasts_kickoff_idx").on(t.kickoffAt),index("context_research_forecasts_ticker_idx").on(t.ticker),check("context_research_forecasts_check",sql`${t.capturedAt}<${t.kickoffAt}`),check("context_research_forecasts_baseline_bps_check",sql`${t.baselineBps} between 0 and 10000`),check("context_research_forecasts_challenger_bps_check",sql`${t.challengerBps} is null or ${t.challengerBps} between 0 and 10000`)]);
+export const contextResearchOutcomes = pgTable("context_research_outcomes",{
+ forecastId:text("forecast_id").primaryKey().references(()=>contextResearchForecasts.id),outcome:integer("outcome").notNull(),
+ settledAt:timestamp("settled_at",{withTimezone:true,mode:"date"}).notNull(),observedAt:timestamp("observed_at",{withTimezone:true,mode:"date"}).notNull(),
+},t=>[check("context_research_outcomes_outcome_check",sql`${t.outcome} in (0,1)`)]);
+export const contextResearchVersions = pgTable("context_research_versions",{
+ id:text("id").primaryKey(),trainedAt:timestamp("trained_at",{withTimezone:true,mode:"date"}).notNull(),payload:jsonb("payload").notNull(),
+},t=>[index("context_research_versions_time_idx").on(t.trainedAt)]);
+
+export const contextResearchAttempts=pgTable("context_research_attempts",{
+ ticker:text("ticker").primaryKey(),attemptedAt:timestamp("attempted_at",{withTimezone:true,mode:"date"}).notNull(),attempts:integer("attempts").notNull(),
 });

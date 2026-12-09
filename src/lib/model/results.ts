@@ -12,6 +12,7 @@ import {
 } from "@/db/schema";
 import { fetchKalshiMarketSettlement } from "@/lib/kalshi";
 import { scorePredictionResult } from "./evaluation";
+import { pendingContextTickers,gradeContextTicker,reuseKnownContextOutcomes } from "./context-research";
 import { recommendedPredictionPerspective } from "./prediction-perspective";
 
 const LOCKED_SETTLEMENT_RECHECK_MS = 60_000;
@@ -243,13 +244,16 @@ export async function settleKalshiPredictions() {
     string,
     (typeof candidates)[number]
   >();
-  for (const candidate of [...latestByMarket.values()].slice(0, 60)) {
+  // Share the existing 60-ticker broad-settlement budget with the shadow cohort.
+  // Locked scorecards have already been prioritized above.
+  const researchTickers=await reuseKnownContextOutcomes().then(()=>pendingContextTickers(12)).catch(()=>[] as string[]);
+  for (const candidate of [...latestByMarket.values()].slice(0, 60-researchTickers.length)) {
     if (!selectedById.has(candidate.id)) {
       selectedById.set(candidate.id, candidate);
     }
   }
   const selected = [...selectedById.values()];
-  const uniqueTickers = [...new Set(selected.map((row) => row.ticker))];
+  const uniqueTickers = [...new Set([...selected.map((row) => row.ticker),...researchTickers])];
   const byTicker = await fetchSettlements(uniqueTickers);
 
   let graded = 0;
@@ -264,6 +268,10 @@ export async function settleKalshiPredictions() {
     graded += 1;
   }
 
+  for(const ticker of researchTickers){
+    const settlement=byTicker.get(ticker);
+    if(settlement?.ticker===ticker)await gradeContextTicker(ticker,settlement.result,settlement.settledAt).catch(()=>undefined);
+  }
   return {
     checked: lockedSettlement.checked + selected.length,
     settledMarkets: lockedSettlement.settledMarkets + byTicker.size,
