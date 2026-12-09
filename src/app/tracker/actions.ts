@@ -1,6 +1,6 @@
 "use server";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, like } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { getDb } from "@/db";
@@ -8,6 +8,7 @@ import { getAuth } from "@/lib/auth";
 import { userPositions } from "@/db/schema";
 import { requireUser } from "@/lib/tracker/data";
 import { positionInputSchema } from "@/lib/tracker/validation";
+import {validatedManualBatch} from "@/lib/tracker/sync-validation";
 import {
   MANUAL_TRACKER_NOTES_PREFIX,
   normalizeManualTrackerBet,
@@ -134,9 +135,9 @@ function manualPositionValues(userId: string, bet: ManualTrackerBet) {
   };
 }
 
-export async function loadManualTrackerBets() {
+export async function loadManualTrackerBets(expectedUserId: string) {
   const currentUser = await optionalTrackerUser();
-  if (!currentUser) {
+  if (!currentUser || currentUser.id !== expectedUserId) {
     return {
       authenticated: false,
       bets: [] as ManualTrackerBet[],
@@ -165,50 +166,35 @@ export async function loadManualTrackerBets() {
   return { authenticated: true, bets };
 }
 
-export async function syncManualTrackerBets(input: unknown) {
+export async function syncManualTrackerBets(input: unknown, expectedUserId: string) {
   const currentUser = await requireUser();
-  if (!Array.isArray(input)) {
-    return { ok: false, message: "Invalid tracker payload." };
-  }
-
-  const bets = input
-    .slice(0, 500)
-    .map(normalizeManualTrackerBet)
-    .filter((bet): bet is ManualTrackerBet => bet !== null);
-  const db = getDb();
-
-  for (const bet of bets) {
-    const values = manualPositionValues(currentUser.id, bet);
-    await db.insert(userPositions).values(values).onConflictDoNothing();
-    await db
-      .update(userPositions)
-      .set({
-        placedAt: values.placedAt,
-        platform: values.platform,
-        type: values.type,
-        description: values.description,
-        stakeCents: values.stakeCents,
-        entryPriceBps: values.entryPriceBps,
-        status: values.status,
-        payoutCents: values.payoutCents,
-        notes: values.notes,
-      })
-      .where(
-        and(
-          eq(userPositions.id, bet.id),
-          eq(userPositions.userId, currentUser.id),
-        ),
-      );
-  }
-
-  return { ok: true, message: "Tracker synced." };
+  if(currentUser.id!==expectedUserId) return {ok:false,message:"Account changed; reload tracker."};
+  const bets=validatedManualBatch(input);
+  if(!bets)return {ok:false,message:"Invalid tracker batch."};
+  try{
+    await getDb().transaction(async tx=>{
+      for(const bet of bets){
+        const values=manualPositionValues(currentUser.id,bet);
+        const inserted=await tx.insert(userPositions).values(values).onConflictDoNothing().returning({id:userPositions.id});
+        if(inserted.length)continue;
+        const changed=await tx.update(userPositions).set({
+          placedAt:values.placedAt,platform:values.platform,type:values.type,description:values.description,
+          stakeCents:values.stakeCents,entryPriceBps:values.entryPriceBps,status:values.status,
+          payoutCents:values.payoutCents,notes:values.notes,
+        }).where(and(eq(userPositions.id,bet.id),eq(userPositions.userId,currentUser.id),like(userPositions.notes,MANUAL_TRACKER_NOTES_PREFIX+"%"))).returning({id:userPositions.id});
+        if(!changed.length)throw Error("Record identity conflict");
+      }
+    });
+    return {ok:true,message:"Tracker synced."};
+  }catch{return {ok:false,message:"Unable to save tracker batch; record conflict or storage error."};}
 }
 
-export async function deleteManualTrackerBet(id: string) {
+export async function deleteManualTrackerBet(id: string, expectedUserId: string) {
   const currentUser = await requireUser();
+  if(currentUser.id!==expectedUserId||typeof id!=="string"||id.length>128)throw Error("Account changed or invalid record.");
   await getDb()
     .delete(userPositions)
     .where(
-      and(eq(userPositions.id, id), eq(userPositions.userId, currentUser.id)),
+      and(eq(userPositions.id, id), eq(userPositions.userId, currentUser.id),like(userPositions.notes,MANUAL_TRACKER_NOTES_PREFIX+"%")),
     );
 }

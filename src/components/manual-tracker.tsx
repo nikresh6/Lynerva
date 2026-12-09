@@ -16,7 +16,9 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
+import {useSession} from "@/lib/auth-client";
+import {validatedManualBatch} from "@/lib/tracker/sync-validation";
 import {
   deleteManualTrackerBet,
   loadManualTrackerBets,
@@ -39,9 +41,8 @@ import { usePlayerVisuals } from "./player-visuals";
 type TrackerStatus = ManualTrackerStatus;
 type ManualBet = ManualTrackerBet;
 
-const STORAGE_KEY = "lynerva-manual-tracker-v2";
-const LEGACY_STORAGE_KEY = "lynerva-manual-tracker-v1";
-const CLOUD_MIGRATION_KEY = "lynerva-manual-tracker-cloud-migrated-v1";
+const STORAGE_KEY = "huddlemark-guest-tracker-v3";
+const LEGACY_KEYS=["lynerva-manual-tracker-v2","lynerva-manual-tracker-v1"] as const;
 
 function money(value: number | null) {
   if (value === null) return "n/a";
@@ -867,7 +868,14 @@ function livePulse(
   };
 }
 
-export function ManualTracker() {
+export function ManualTracker(){
+ const {data,isPending,error}=useSession();
+ if(isPending)return <p className="rounded-xl border bg-surface p-4 text-sm text-muted">Checking account…</p>;
+ if(error)return <p className="rounded-xl border bg-surface p-4 text-sm text-muted">Account status unavailable. Reload before opening private records.</p>;
+ const userId=data?.user.id??null;
+ return <ScopedManualTracker key={userId??"guest"} userId={userId}/>;
+}
+function ScopedManualTracker({userId}:{userId:string|null}) {
   const { opportunities, refreshing } = useMarketData();
   const [bets, setBets] = useState<ManualBet[]>([]);
   const [showForm, setShowForm] = useState(false);
@@ -891,7 +899,13 @@ export function ManualTracker() {
   const [editEntryPrice, setEditEntryPrice] = useState("");
   const [editToWin, setEditToWin] = useState("");
   const [hydrated, setHydrated] = useState(false);
-  const [cloudBacked, setCloudBacked] = useState(false);
+  const cloudBacked=Boolean(userId);
+  const [syncError,setSyncError]=useState("");
+  const [loadError,setLoadError]=useState(false);
+  const [retry,setRetry]=useState(0);
+  const [legacyAvailable,setLegacyAvailable]=useState(false);
+  const synced=useRef(new Map<string,string>());
+  const queue=useRef(Promise.resolve());
 
   const realMarkets = useMemo(() => {
     const seen = new Set<string>();
@@ -969,100 +983,67 @@ export function ManualTracker() {
     }
   }
 
-  useEffect(() => {
-    let cancelled = false;
-    let localBets: ManualBet[] = [];
-    let draft: {
-      description?: string;
-      platformMarketId?: string;
-    } | null = null;
-
-    try {
-      const raw =
-        localStorage.getItem(STORAGE_KEY) ??
-        localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          localBets = parsed
-            .map(normalizeManualTrackerBet)
-            .filter((bet): bet is ManualBet => bet !== null);
-        }
-      }
-
-      const draftRaw = localStorage.getItem("lynerva-track-draft");
-      if (draftRaw) {
-        draft = JSON.parse(draftRaw) as {
-          description?: string;
-          platformMarketId?: string;
-        };
-        localStorage.removeItem("lynerva-track-draft");
-      }
-    } catch {}
-
-    void (async () => {
-      let merged = localBets;
-      let accountBacked = false;
-
-      try {
-        const remote = await loadManualTrackerBets();
-        accountBacked = remote.authenticated;
-        if (remote.authenticated) {
-          let shouldImportLocal = true;
-          try {
-            shouldImportLocal =
-              localStorage.getItem(CLOUD_MIGRATION_KEY) !== "done";
-          } catch {}
-
-          if (shouldImportLocal) {
-            const remoteIds = new Set(remote.bets.map((bet) => bet.id));
-            const localOnly = localBets.filter((bet) => !remoteIds.has(bet.id));
-            merged = [...remote.bets, ...localOnly].toSorted(
-              (a, b) => b.date.localeCompare(a.date),
-            );
-            if (localOnly.length) {
-              await syncManualTrackerBets(localOnly);
-            }
-            try {
-              localStorage.setItem(CLOUD_MIGRATION_KEY, "done");
-            } catch {}
-          } else {
-            merged = remote.bets;
-          }
-        }
-      } catch {
-        accountBacked = false;
-      }
-
-      if (cancelled) return;
-      if (draft) {
-        setDescription(draft.description ?? "");
-        setSelectedMarketId(draft.platformMarketId ?? "");
-        setShowForm(true);
-      }
-      setCloudBacked(accountBacked);
-      setBets(merged);
-      setHydrated(true);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated) return;
-
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(bets));
-    } catch {}
-
-    if (!cloudBacked) return;
-    const timer = window.setTimeout(() => {
-      void syncManualTrackerBets(bets).catch(() => {});
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [bets, cloudBacked, hydrated]);
+  useEffect(()=>{
+   let cancelled=false;
+   void(async()=>{
+    try{
+     let rows:ManualBet[]=[];
+     if(userId){
+      const remote=await loadManualTrackerBets(userId);
+      if(!remote.authenticated)throw Error("Account changed");
+      rows=remote.bets;
+     }else{
+      const raw=localStorage.getItem(STORAGE_KEY);
+      if(raw){const parsed:unknown=JSON.parse(raw);if(Array.isArray(parsed))rows=parsed.map(normalizeManualTrackerBet).filter((b):b is ManualBet=>b!==null);}
+     }
+     if(cancelled)return;
+     synced.current=new Map(rows.map(b=>[b.id,JSON.stringify(b)]));
+     setBets(rows);setHydrated(true);
+     try{
+      setLegacyAvailable(LEGACY_KEYS.some(k=>Boolean(localStorage.getItem(k))));
+      const raw=sessionStorage.getItem("lynerva-track-draft")??localStorage.getItem("lynerva-track-draft");
+      if(raw){const draft=JSON.parse(raw) as {description?:string;platformMarketId?:string};setDescription(draft.description??"");setSelectedMarketId(draft.platformMarketId??"");setShowForm(true);sessionStorage.removeItem("lynerva-track-draft");localStorage.removeItem("lynerva-track-draft");}
+     }catch{}
+    }catch{if(!cancelled)setLoadError(true);}
+   })();
+   return()=>{cancelled=true;};
+  },[userId]);
+  useEffect(()=>{
+   if(!hydrated)return;
+   if(!userId){try{localStorage.setItem(STORAGE_KEY,JSON.stringify(bets));setSyncError("");}catch{setSyncError("Local storage unavailable. Changes are not saved.");}return;}
+   const snapshot=bets;
+   const timer=window.setTimeout(()=>{
+    queue.current=queue.current.then(async()=>{
+     const changed=snapshot.filter(b=>synced.current.get(b.id)!==JSON.stringify(b));
+     if(!changed.length)return;
+     for(let i=0;i<changed.length;i+=100){
+      const part=changed.slice(i,i+100),result=await syncManualTrackerBets(part,userId);
+      if(!result.ok)throw Error(result.message);
+      for(const b of part)synced.current.set(b.id,JSON.stringify(b));
+     }
+     setSyncError("");
+    }).catch(()=>setSyncError("Account save failed. Retry before leaving this page."));
+   },250);
+   return()=>window.clearTimeout(timer);
+  },[bets,hydrated,userId,retry]);
+  async function importBackup(file:File){
+   if(file.size>2*1024*1024){setSyncError("Backup exceeds the 2 MiB limit.");return;}
+   try{
+    const raw:unknown=JSON.parse(await file.text());
+    if(!Array.isArray(raw)||raw.length>500)throw Error("Invalid backup.");
+    const rows:ManualBet[]=[];
+    for(let i=0;i<raw.length;i+=100){const batch=validatedManualBatch(raw.slice(i,i+100));if(!batch)throw Error("Invalid backup records.");rows.push(...batch);}
+    if(!window.confirm("Restore "+rows.length+" private records into "+(userId?"this signed-in account":"this browser's guest tracker")+"? Only restore records you own. Existing record IDs are skipped."))return;
+    setBets(current=>{const existing=new Set(current.map(b=>b.id));return [...current,...rows.filter(b=>{if(existing.has(b.id))return false;existing.add(b.id);return true;})].toSorted((a,b)=>b.date.localeCompare(a.date));});
+   }catch{setSyncError("Could not read this tracker backup.");}
+  }
+  function exportLegacy(){
+   if(!window.confirm("Older browser storage may contain records from another account. Continue only if these records belong to you. Exporting does not import or share them."))return;
+   try{
+    const raw=LEGACY_KEYS.map(k=>localStorage.getItem(k)).find(Boolean);if(!raw)return;
+    const url=URL.createObjectURL(new Blob([raw],{type:"application/json"})),a=document.createElement("a");a.href=url;a.download="huddlemark-legacy-private-tracker.json";a.click();window.setTimeout(()=>URL.revokeObjectURL(url),5000);
+   }catch{setSyncError("Unable to export older browser records.");}
+  }
 
   useEffect(() => {
     if (!currentById.size) return;
@@ -1154,8 +1135,8 @@ export function ManualTracker() {
 
   const removeBet = (id: string) => {
     setBets((current) => current.filter((item) => item.id !== id));
-    if (cloudBacked) {
-      void deleteManualTrackerBet(id).catch(() => {});
+    if (userId) {
+      queue.current=queue.current.then(async()=>{await deleteManualTrackerBet(id,userId);synced.current.delete(id);}).catch(()=>setSyncError("Account deletion failed. Reload to check the saved record."));
     }
   };
 
@@ -1415,8 +1396,12 @@ export function ManualTracker() {
   const inputClass =
     "control-surface h-11 w-full rounded-xl px-3 text-xs outline-none transition-colors focus:border-accent";
 
+  if(!hydrated)return <p className="rounded-xl border bg-surface p-4 text-sm text-muted">{loadError?"Private tracker could not be loaded. Reload to retry.":"Loading saved tracker…"}</p>;
   return (
     <div className="space-y-5">
+      {syncError?<div role="status" className="rounded-xl border bg-surface p-3 text-sm text-muted">{syncError} <button className="ml-2 underline" onClick={()=>setRetry(v=>v+1)}>Retry save</button></div>:null}
+      {legacyAvailable?<div className="rounded-xl border bg-surface p-3 text-xs text-muted">Older browser records were kept on this device, but are never automatically copied into an account. <button onClick={exportLegacy} className="ml-1 underline">Export private legacy backup</button>.</div>:null}
+      <label className="inline-flex cursor-pointer items-center rounded-lg border bg-surface px-3 py-2 text-xs">Restore private tracker backup<input type="file" accept=".json,application/json" className="sr-only" onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value="";if(file)void importBackup(file);}}/></label>
       <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
         {[
           ["Net P/L", money(summary.net), summary.net],

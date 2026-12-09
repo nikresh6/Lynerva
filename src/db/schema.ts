@@ -676,3 +676,8 @@ export const researchPushDevices=pgTable("research_push_devices",{
  enabledAt:timestamp("enabled_at",{withTimezone:true,mode:"date"}).notNull().defaultNow(),
  lastAttemptAt:timestamp("last_attempt_at",{withTimezone:true,mode:"date"}),lastEvent:text("last_event"),lastStatus:text("last_status"),
 },t=>[index("research_push_user_idx").on(t.userId)]);
+
+export const researchBookmarks=pgTable("research_bookmarks",{
+ userId:text("user_id").notNull().references(()=>user.id,{onDelete:"cascade"}),kind:text("kind").notNull(),reportKey:text("report_key").notNull(),
+ savedAt:timestamp("saved_at",{withTimezone:true,mode:"date"}).notNull().defaultNow(),
+},t=>[primaryKey({columns:[t.userId,t.kind,t.reportKey]}),check("research_bookmarks_kind_check",sql`${t.kind} in ('week','context')`),index("research_bookmarks_user_time_idx").on(t.userId,t.savedAt)]);

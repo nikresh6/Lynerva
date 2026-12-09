@@ -912,7 +912,7 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
 
   const track = () => {
     try {
-      localStorage.setItem(
+      sessionStorage.setItem(
         "lynerva-track-draft",
         JSON.stringify({
           description: `${displayPickSide(market)} · ${title}`,

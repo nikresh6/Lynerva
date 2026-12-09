@@ -12,6 +12,8 @@ import {
 } from "lucide-react";
 import type { WeeklyScorecard } from "@/lib/model/scorecard";
 import {auditScorecard} from "@/lib/model/research-audit";
+import Link from "next/link";
+import {reportRef,reportPath} from "@/lib/research/public-report";
 import { cn } from "@/lib/utils";
 
 function percent(value: number) {
@@ -251,6 +253,7 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
         </div>
       </section>
 
+      <div className="flex flex-wrap gap-2"><Link href="/research" prefetch={false} className="rounded-lg border bg-surface px-4 py-2 text-sm">Public research archive</Link>{reportRef("week",week.key)?<Link href={reportPath({kind:"week",key:week.key})} prefetch={false} className="rounded-lg border bg-surface px-4 py-2 text-sm">Share weekly research</Link>:null}</div>
       {refreshDelayed ? <p role="status" className="rounded-xl border bg-surface p-3 text-xs text-muted">Refresh delayed. Showing the last verified scorecard; retrying automatically.</p> : null}
       <section className="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Weekly scorecard summary">
         {[

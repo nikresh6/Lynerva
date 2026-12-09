@@ -16,6 +16,7 @@ export default async function AccountPage() {
     <>
       <PageHeading title="Account" />
       <AccountPanel name={session.user.name} email={session.user.email} />
+      <a href="/saved" className="mx-auto mt-4 block max-w-2xl rounded-xl border bg-surface p-4 text-sm">Private saved research</a>
       <a href="/app-settings" className="mt-4 block rounded-xl border bg-surface p-4 text-sm">Install app and manage research notifications</a>
     </>
   );

@@ -1,9 +1,11 @@
 import type { ContextResearchReport } from "@/lib/model/context-research";
+import Link from "next/link";
 const fmt=(v:number|null|undefined)=>v==null?"Not available":v.toFixed(4);
 export function ContextResearchPanel({report}:{report:ContextResearchReport|null}){
  const r=report?.comparison;
  return <section className="mx-auto mt-6 w-full max-w-6xl rounded-2xl border bg-surface p-5 sm:p-6">
  <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-wider text-muted">Context research · shadow model</p><h2 className="mt-1 text-xl font-semibold">Learning from pregame evidence</h2></div><span className="rounded-full border px-3 py-1 text-xs text-muted">Production model unchanged</span></div>
+ <div className="mt-4 flex flex-wrap gap-2"><Link href="/research" prefetch={false} className="rounded-lg border px-3 py-2 text-xs">Public research archive</Link>{report?<Link href={"/research/context/"+report.generatedAt.slice(0,10)} prefetch={false} className="rounded-lg border px-3 py-2 text-xs">Share dated research report</Link>:null}</div>
  <p className="mt-3 text-sm text-muted">Weather, depth charts, recent workload, injury reports and opponent usage are recorded before kickoff. The experimental model learns residual errors from completed games. It is evaluated only on later, frozen observations, not the games used to fit it.</p>
  <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">{[["Frozen observations",report?.total??0],["Verified binary outcomes",report?.settled??0],["Prospective pairs",r?.rows??0],["Test games",r?.games??0]].map(([label,value])=><div key={label} className="rounded-xl border p-3"><p className="text-xs text-muted">{label}</p><p className="mt-2 text-xl font-semibold tabular">{value}</p></div>)}</div>
  <div className="mt-5 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b text-muted"><th className="py-2">Held-out accuracy</th><th>Baseline</th><th>Challenger</th></tr></thead><tbody><tr className="border-b"><td className="py-3">Brier score</td><td>{fmt(r?.baselineBrier)}</td><td>{fmt(r?.challengerBrier)}</td></tr><tr><td className="py-3">Log loss</td><td>{fmt(r?.baselineLogLoss)}</td><td>{fmt(r?.challengerLogLoss)}</td></tr></tbody></table></div>
