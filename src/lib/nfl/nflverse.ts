@@ -1,4 +1,6 @@
 import "server-only";
+import { withJobTelemetry } from "@/lib/operations/job-telemetry";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 import { getDb } from "@/db";
 import { sql } from "drizzle-orm";
@@ -48,7 +50,7 @@ function numberOrNull(value: string | undefined) {
 }
 
 async function fetchCsv(url: string) {
-  const response = await fetch(url, {
+  const response = await trackedFetch(url, {
     headers: { "User-Agent": "Lynerva/1.0 historical-ingestion" },
     signal: AbortSignal.timeout(45_000),
     cache: "no-store",
@@ -250,7 +252,7 @@ export async function refreshNflHistoryIfDue(season: number) {
   const lease = await acquireJobLease(`nflverse:${season}`, 12 * 60 * 60);
   if (!lease) return { skipped: true };
   try {
-    return await ingestNflverseSeason(season);
+    return await withJobTelemetry("nflverse-ingest", () => ingestNflverseSeason(season));
   } catch (error) {
     await lease.retryAfter(600).catch(() => undefined);
     throw error;

@@ -605,3 +605,23 @@ export const sourceHealth = pgTable(
 export type UserPosition = typeof userPositions.$inferSelect;
 export type NewUserPosition = typeof userPositions.$inferInsert;
 export type MarketListingRecord = typeof marketListings.$inferSelect;
+
+ // Shared snapshot and lease rows already exist in production; declare their
+ // actual PostgreSQL shape so new installations do not depend on manual DDL.
+export const marketFeedCache = pgTable("market_feed_cache", {
+  id: text("id").primaryKey(),
+  payload: jsonb("payload").notNull(),
+  storedAt: timestamp("stored_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+});
+
+export const operationalJobRuns = pgTable("operational_job_runs", {
+  job: text("job").notNull(),
+  slot: integer("slot").notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }).notNull(),
+  durationMs: integer("duration_ms").notNull(),
+  status: text("status").notNull(),
+  metrics: jsonb("metrics").notNull(),
+}, table => [
+  primaryKey({ columns: [table.job, table.slot] }),
+  index("operational_job_runs_started_idx").on(table.startedAt),
+]);

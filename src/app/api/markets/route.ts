@@ -185,7 +185,7 @@ async function marketWindow(): Promise<MarketWindow> {
   return window;
 }
 
-export async function GET(request: Request) {
+async function readBoard(request: Request) {
   const params = new URL(request.url).searchParams;
   const board = params.get("board") === "1";
   const live = params.get("live") === "1";
@@ -366,6 +366,7 @@ export async function GET(request: Request) {
       totalGroups,
       fetchedAt: payload.fetchedAt,
       stale: payload.stale ?? false,
+      snapshot: payload.snapshot,
     };
   if (cacheKey) {
     const serialized = JSON.stringify(body);
@@ -396,4 +397,20 @@ export async function GET(request: Request) {
       },
     },
   );
+}
+
+let routeSample = 0;
+export async function GET(request: Request) {
+  const start = performance.now();
+  const cold = routeSample === 0;
+  const sample = cold || ++routeSample % 20 === 0;
+  if (cold) routeSample = 1;
+  const reply = await readBoard(request);
+  const duration = Math.round(performance.now() - start);
+  reply.headers.set("Server-Timing", "huddlemark;dur=" + duration);
+  if (sample || duration > 1000 || reply.status >= 500) {
+    const params = new URL(request.url).searchParams;
+    console.info("[huddlemark-route]", JSON.stringify({ route: params.get("board") === "1" ? "board" : "markets-summary-or-full", cold, durationMs: duration, status: reply.status, conditional: reply.status === 304 }));
+  }
+  return reply;
 }

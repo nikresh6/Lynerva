@@ -18,7 +18,8 @@
     "recovery:week": "NODE_OPTIONS=--conditions=react-server tsx scripts/recover-week.ts",
     "smoke:auth": "tsx scripts/smoke-auth.ts",
     "smoke:live": "NODE_OPTIONS=--conditions=react-server tsx scripts/smoke-live.ts",
-    "db:push:ci": "drizzle-kit push --force"
+    "db:push:ci": "drizzle-kit push --force",
+    "db:migrate:operations": "node scripts/migrate-operations.mjs"
   },
   "dependencies": {
     "@libsql/client": "^0.18.0",

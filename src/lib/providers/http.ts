@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 import { z } from "zod";
 
@@ -22,7 +23,7 @@ export async function fetchValidated<T extends z.ZodType>(
   const cacheOptions = init?.cache
     ? { cache: init.cache }
     : { next: { revalidate: 15 } };
-  const response = await fetch(url, {
+  const response = await trackedFetch(url, {
     ...init,
     ...cacheOptions,
     headers: {

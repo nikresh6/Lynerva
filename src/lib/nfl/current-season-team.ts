@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 import { clamp } from "@/lib/utils";
 
@@ -120,7 +121,7 @@ function loadCompletedSeasonGames(season: number, currentWeek: number) {
   const entry = {
     expiresAt: Date.now() + CACHE_MS,
     promise: (async () => {
-      const response = await fetch(
+      const response = await trackedFetch(
         "https://cdn.jsdelivr.net/gh/nflverse/nfldata@master/data/games.csv",
         {
           cache: "no-store",

@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 import type { NflScheduleGame } from "./schedule-match";
 
@@ -79,7 +80,7 @@ export async function loadNflSchedule(): Promise<NflScheduleGame[]> {
   }
 
   const games = await (async (): Promise<NflScheduleGame[]> => {
-    const response = await fetch(
+    const response = await trackedFetch(
       "https://cdn.jsdelivr.net/gh/nflverse/nfldata@master/data/games.csv",
       {
         headers: { "User-Agent": "Lynerva/1.0 schedule-validation" },

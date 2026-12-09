@@ -1,4 +1,6 @@
 import "server-only";
+import { withJobTelemetry } from "@/lib/operations/job-telemetry";
+import { metricCount, metricMemory } from "@/lib/operations/metrics";
 
 import { createHash } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
@@ -60,6 +62,10 @@ function stateSignature(parts: unknown[]) {
 }
 
 export async function persistMarkets(payload: MarketsPayload, options: { snapshotOnly?: boolean } = {}) {
+  return withJobTelemetry("prediction-persistence", () => persistMarketsInner(payload, options));
+}
+
+async function persistMarketsInner(payload: MarketsPayload, options: { snapshotOnly?: boolean }) {
   const db = getDb();
   const now = new Date();
   let listingsStored = 0;
@@ -717,6 +723,11 @@ export async function persistMarkets(payload: MarketsPayload, options: { snapsho
     }
   }
 
+  metricCount("listingsStored", listingsStored);
+  metricCount("snapshotsStored", snapshotsStored);
+  metricCount("predictionsStored", predictionsStored);
+  metricCount("sourceProjectionsStored", sourceProjectionsStored);
+  metricMemory();
   return {
     listingsStored,
     snapshotsStored,

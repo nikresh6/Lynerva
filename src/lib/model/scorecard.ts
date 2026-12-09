@@ -1,4 +1,5 @@
 import "server-only";
+import { withJobTelemetry } from "@/lib/operations/job-telemetry";
 
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -1246,7 +1247,7 @@ export async function refreshWeeklyScorecards() {
   const lockLease = await acquireJobLease("scorecard-lock", 300);
   if (lockLease) {
     try {
-      await lockEligibleScorecards();
+      await withJobTelemetry("scorecard-lock", () => lockEligibleScorecards());
       await lockLease.retryAfter(45);
     } catch (error) {
       await lockLease.retryAfter(30).catch(() => undefined);
@@ -1258,6 +1259,7 @@ export async function refreshWeeklyScorecards() {
   try {
     // A failed or rate-limited provider must not prevent the read model from
     // being published with the latest verified frozen rows.
+    await withJobTelemetry("scorecard-publish", async () => {
     await settleLockedScorecardPredictions().catch(error => console.warn("[scorecard-settle] failed", error));
     const weeks = await buildWeeklyScorecards(true);
     if (!weeks.length) throw new Error("Empty scorecard build; retaining last verified snapshot");
@@ -1270,6 +1272,7 @@ export async function refreshWeeklyScorecards() {
     fallbackCache = null;
     await lease.retryAfter(90);
     console.info("[scorecard-publish] completed", { weeks: weeks.length, settled: weeks[0]?.settled });
+    });
   } catch (error) {
     await lease.retryAfter(45).catch(() => undefined);
     throw error;

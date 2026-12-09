@@ -41,7 +41,10 @@ jobs:
       - run: npm test
       - run: npm run build
       - name: Prepare PostgreSQL runtime database
-        run: npm run db:push:ci
+        run: |
+          npm run db:push:ci
+          npm run db:migrate:operations
+          npm run db:migrate:operations
       - name: Verify auth and real live NFL data
         env:
           USE_MARKET_FIXTURES: "false"

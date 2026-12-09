@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 import { z } from "zod";
 import { attributedInjurySnippet } from "./injury-news-rules";
@@ -62,7 +63,7 @@ async function loadFantasyProsText() {
   if (fantasyProsInflight) return fantasyProsInflight;
 
   fantasyProsInflight = (async () => {
-    const response = await fetch(
+    const response = await trackedFetch(
       "https://www.fantasypros.com/nfl/injury-news.php",
       {
         cache: "no-store",
@@ -94,7 +95,7 @@ async function loadEspnArticles() {
   if (espnInflight) return espnInflight;
 
   espnInflight = (async () => {
-    const response = await fetch(
+    const response = await trackedFetch(
       "https://site.api.espn.com/apis/site/v2/sports/football/nfl/news?limit=100",
       {
         cache: "no-store",

@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 import { z } from "zod";
 import {
@@ -155,7 +156,7 @@ async function loadEspnLeagueInjuries() {
   if (espnLeagueInjuryInflight) return espnLeagueInjuryInflight;
 
   espnLeagueInjuryInflight = (async () => {
-    const response = await fetch(
+    const response = await trackedFetch(
       "https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries",
       {
         cache: "no-store",
@@ -234,7 +235,7 @@ async function loadSleeperPlayers() {
   }
 
   sleeperInflight = (async () => {
-    const response = await fetch(
+    const response = await trackedFetch(
       "https://api.sleeper.app/v1/players/nfl?active=true",
       {
         headers: {

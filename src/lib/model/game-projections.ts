@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch } from "@/lib/operations/metrics";
 
 import { z } from "zod";
 import { clamp } from "@/lib/utils";
@@ -62,7 +63,7 @@ export function getEspnGameProbability(eventId: string) {
     expiresAt: Date.now() + CACHE_MS,
     promise: (async () => {
       try {
-        const response = await fetch(
+        const response = await trackedFetch(
           `https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=${encodeURIComponent(eventId)}`,
           {
             cache: "no-store",

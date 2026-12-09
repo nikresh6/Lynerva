@@ -1,4 +1,5 @@
 import "server-only";
+import { trackedFetch, metricCount } from "@/lib/operations/metrics";
 
 /* eslint-disable @typescript-eslint/no-unused-vars -- dormant provider adapters are intentionally retained for rapid source failover */
 
@@ -227,13 +228,13 @@ function rowsFromHtml(html: string) {
 
 function fetchText(url: string) {
   const cached = pageCache.get(url);
-  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+  if (cached && cached.expiresAt > Date.now()) { metricCount("projectionCacheHits"); return cached.promise; }
   if (cached) pageCache.delete(url);
   pruneExpiringCache(pageCache, 32);
 
   const entry = {
     expiresAt: Date.now() + PAGE_TTL_MS,
-    promise: fetch(url, {
+    promise: trackedFetch(url, {
       cache: "no-store",
       headers: {
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -263,13 +264,13 @@ function fetchJson(
   headers: Record<string, string>,
 ) {
   const cached = jsonCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+  if (cached && cached.expiresAt > Date.now()) { metricCount("projectionCacheHits"); return cached.promise; }
   if (cached) jsonCache.delete(key);
   pruneExpiringCache(jsonCache, 16);
 
   const entry = {
     expiresAt: Date.now() + PAGE_TTL_MS,
-    promise: fetch(url, {
+    promise: trackedFetch(url, {
       cache: "no-store",
       headers,
       signal: AbortSignal.timeout(SOURCE_TIMEOUT_MS),
@@ -330,7 +331,7 @@ function cachedSource(
 ) {
   const key = `${source}:${season}:${week}`;
   const cached = sourceCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+  if (cached && cached.expiresAt > Date.now()) { metricCount("projectionCacheHits"); return cached.promise; }
   if (cached) sourceCache.delete(key);
   pruneExpiringCache(sourceCache, 24);
   pruneStoredCache(lastGoodSourceCache, SOURCE_LAST_GOOD_TTL_MS, 24);
@@ -1779,7 +1780,7 @@ export function getExternalProjectionConsensus(
   ].join(":");
 
   const cached = consensusCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.promise;
+  if (cached && cached.expiresAt > Date.now()) { metricCount("projectionCacheHits"); return cached.promise; }
   if (cached) consensusCache.delete(key);
   pruneExpiringCache(consensusCache, 250);
 

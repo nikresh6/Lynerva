@@ -131,5 +131,7 @@ export function buildMarketClientPayload(payload: MarketsPayload) {
     ratedCount: rated.length,
     displayedCount: Math.min(30, new Set(opportunities.map(groupKey)).size),
     fetchedAt: payload.fetchedAt,
+    stale: Boolean(payload.stale),
+    snapshot: payload.snapshot,
   };
 }
