@@ -1,3 +1,5 @@
+// Keep this CLI entrypoint module-scoped; other scripts also define main().
+export {};
 // Standalone Node worker, independent of Vercel gateway. No browser or order API.
 // Requires an explicitly configured server-side DATABASE_URL and opt-in flag.
 async function main(){
