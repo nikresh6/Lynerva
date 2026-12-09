@@ -20,6 +20,7 @@ import { filterAndSortMarkets, parseMarketFilters } from "@/lib/markets/filters"
 import { marketMatchesSearchIntent, parseMarketSearchQuery } from "@/lib/markets/search";
 import { resultsPickKey } from "@/lib/model/results-pick-key";
 import { refreshWeeklyScorecards } from "@/lib/model/scorecard";
+import {compactBoardRow,boardGroupLimit,isSavedOnly} from "@/lib/markets/board-transport";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,7 +35,8 @@ let expandedSnapshot = "";
 const pageCache = new Map<string, { body: string; etag: string }>();
 let pageCacheBytes = 0;
 const recentPages = new Map<string, { at: number; page: {body: string; etag: string} }>();
-const PAGE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
+const PAGE_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+const maxAgeForDetail=10*60_000;
 
 function cachedResponse(request: Request, page: {body: string; etag: string}, stale: boolean, live: boolean) {
   // Public board data contains no account or tracker records. Cache only healthy snapshots.
@@ -63,6 +65,7 @@ function groupKey(market: MarketOpportunity) {
 function sideFacingOpportunity(
   market: MarketOpportunity,
   side: MarketSide,
+  observedAt = Date.now(),
 ): MarketOpportunity | null {
   if (market.model.probabilityBps === null) return null;
 
@@ -85,7 +88,7 @@ function sideFacingOpportunity(
         : market.spreadBps;
   const ageSeconds = Math.max(
     0,
-    (Date.now() - new Date(market.updatedAt).getTime()) / 1_000,
+    (observedAt - new Date(market.updatedAt).getTime()) / 1_000,
   );
   const score = lynervaScore({
     probabilityBps,
@@ -127,12 +130,12 @@ function sideFacingOpportunity(
   };
 }
 
-function expandOverUnderSides(market: MarketOpportunity) {
+function expandOverUnderSides(market: MarketOpportunity, observedAt = Date.now()) {
   const direction = market.canonical?.direction;
   if (direction !== "over" && direction !== "under") return [market];
 
   return (["yes", "no"] as const)
-    .map((side) => sideFacingOpportunity(market, side))
+    .map((side) => sideFacingOpportunity(market, side, observedAt))
     .filter((row): row is MarketOpportunity => row !== null);
 }
 
@@ -190,7 +193,24 @@ export async function GET(request: Request) {
   const board = params.get("board") === "1";
   const live = params.get("live") === "1";
   const game = normalizeMatchup(params.get("game") ?? "");
-  const limit = Math.min(300, Math.max(30, Math.floor(Number(params.get("limit")) || 30)));
+  const limit = boardGroupLimit(params.get("limit"));
+  const preview=process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true";
+  const secret=process.env.CRON_SECRET;
+  const worker=!preview&&!!secret&&request.headers.get("authorization")===`Bearer ${secret}`;
+  if(params.has("job")&&!worker)return Response.json({error:"Unauthorized"},{status:401});
+  if(params.get("job")==="scorecards"){
+    after(async()=>{try{await refreshWeeklyScorecards();}catch{console.error("[scorecard-heartbeat] failed");}});
+    return Response.json({accepted:true,job:"scorecards"},{status:202,headers:{"Cache-Control":"no-store"}});
+  }
+  if(params.has("job")&&params.get("job")!=="markets")return Response.json({error:"Unknown job"},{status:400});
+  if(params.has("detail")){
+    const key=params.get("detail")??"",capture=params.get("capture")??"",quote=params.get("quote")??"";
+    if(!key||key.length>512||!Number.isFinite(Date.parse(capture))||!Number.isFinite(Date.parse(quote)))return Response.json({error:"Invalid observation"},{status:400});
+    const saved=await getMarketOpportunities(maxAgeForDetail,true);
+    if(saved.fetchedAt!==capture)return Response.json({error:"Snapshot changed. Refresh the board."},{status:409});
+    for(const row of saved.opportunities){if(row.updatedAt!==quote)continue;const candidates=params.get("saved")==="1"?[row]:expandOverUnderSides(row,Date.parse(capture));const match=candidates.find(m=>resultsPickKey({platform:m.platform,platformMarketId:m.platformMarketId,platformOutcomeId:m.platformOutcomeId,side:m.recommendedSide})===key);if(match)return Response.json({market:match,stale:isSavedOnly(capture,Date.now(),Boolean(saved.stale))},{headers:{"Cache-Control":"private,no-store"}});}
+    return Response.json({error:"Observation unavailable"},{status:404});
+  }
   // Pregame pages can rely on the five-minute background model refresh. Live
   // pages keep a much tighter refresh budget for score and pace context.
   const maxAgeMs = live ? 5 * 60_000 : 10 * 60_000;
@@ -203,12 +223,12 @@ export async function GET(request: Request) {
   const early = board ? recentPages.get(queryKey) : undefined;
   if (early && Date.now() - early.at < (live ? 15_000 : 45_000)) return cachedResponse(request, early.page, false, live);
   const summary = maintenanceRead ? await getMarketSnapshotSummary(maxAgeMs) : null;
-  const payload = maintenanceRead ? null : await getMarketOpportunities(maxAgeMs);
+  const payload = maintenanceRead ? null : await getMarketOpportunities(maxAgeMs,board);
+  if(payload&&!board&&payload.stale) return Response.json({opportunities:[],providers:[],ratedCount:0,displayedCount:0,fetchedAt:payload.fetchedAt,stale:true},{headers:{"Cache-Control":"no-store"}});
   const ageMs = Date.now() - Date.parse(summary?.fetchedAt ?? payload!.fetchedAt);
   const stale = summary?.stale ?? Boolean(payload?.stale);
   const ratedCount = summary?.ratedCount ?? payload!.opportunities.length;
-  const needsRescue = !ratedCount || (stale && ageMs > 15 * 60_000);
-  if ((maintenanceRead ? stale || !ratedCount : needsRescue) &&
+  if (worker && maintenanceRead && (stale || !ratedCount) &&
       Date.now() - lastMaintenanceQueuedAt > 60_000) {
     lastMaintenanceQueuedAt = Date.now();
     // Next after() keeps the invocation alive after sending the quick response.
@@ -221,7 +241,12 @@ export async function GET(request: Request) {
         // idle weekday. Interactive rescue still works on demand.
         if (maintenanceRead) {
           const window = await marketWindow();
-          if (window === "idle") return;
+          if (window === "idle") {
+            // Non-game days publish at most once per day, only with a known slate.
+            if(ratedCount>0&&Number.isFinite(ageMs)&&ageMs<24*60*60_000)return;
+            const upcoming=await getDb().select({id:nflGames.id}).from(nflGames).where(and(eq(nflGames.seasonType,"REG"),gte(nflGames.kickoffAt,new Date()),lte(nflGames.kickoffAt,new Date(Date.now()+10*24*60*60_000)))).limit(1);
+            if(!upcoming.length)return;
+          }
           // Leave interactive rescue and live/near-kickoff cadence unchanged.
           // A 25-minute threshold on the 15-minute heartbeat gives a roughly
           // 30-minute cycle, within the 35-minute shared snapshot lifetime.
@@ -244,7 +269,7 @@ export async function GET(request: Request) {
   }
   // Persist the actual recent pregame snapshot separately from the read response.
   // The public warmer replaced the old scheduler but was not recording predictions.
-  if ((maintenanceRead || needsRescue) && !stale && ratedCount && Date.now() - lastPredictionQueuedAt > 60_000) {
+  if (worker && maintenanceRead && !stale && ratedCount && Date.now() - lastPredictionQueuedAt > 60_000) {
     lastPredictionQueuedAt = Date.now();
     after(async () => {
       const lease = await acquireJobLease("market-predictions", 600);
@@ -267,7 +292,7 @@ export async function GET(request: Request) {
   // expand every alternate line, score both sides or serialize the full board.
   if (summary) {
     // Existing external heartbeat also drives the small, leased scorecard job.
-    if (Date.now() - lastScorecardQueuedAt >= 60_000) {
+    if (worker && Date.now() - lastScorecardQueuedAt >= 60_000) {
       lastScorecardQueuedAt = Date.now();
       after(async () => { try { await refreshWeeklyScorecards(); } catch (error) { console.error("[scorecard-heartbeat] failed", error); } });
     }
@@ -288,8 +313,9 @@ export async function GET(request: Request) {
   }
 
   // Discard old prepared pages on each new snapshot, not each request.
-  if (expandedSnapshot !== payload.fetchedAt) {
-    expandedSnapshot = payload.fetchedAt;
+  const revision=payload.fetchedAt+":"+Boolean(payload.stale);
+  if (expandedSnapshot !== revision) {
+    expandedSnapshot = revision;
     expandedRows = new WeakMap();
     pageCache.clear();
     recentPages.clear();
@@ -313,7 +339,7 @@ export async function GET(request: Request) {
   let selected = priced.flatMap(market => {
     const existing = expandedRows.get(market);
     if (existing) return existing;
-    const rows = expandOverUnderSides(market).filter(isPricedOpportunity);
+    const rows = (payload.stale?[market]:expandOverUnderSides(market,Date.parse(payload.fetchedAt))).filter(isPricedOpportunity);
     expandedRows.set(market, rows);
     return rows;
   });
@@ -327,7 +353,7 @@ export async function GET(request: Request) {
     selected = selected.filter(market => {
       const key = resultsPickKey({ platform: market.platform, platformMarketId: market.platformMarketId,
         platformOutcomeId: market.platformOutcomeId, side: market.recommendedSide });
-      return (resultsOnly ? stars.has(key) : browse || (market.edgeBps ?? 0) > 0) &&
+      return (resultsOnly ? stars.has(key) : payload.stale || browse || (market.edgeBps ?? 0) > 0) &&
         (!intent.normalized || marketMatchesSearchIntent(market, intent, roster));
     });
     const sorted = filterAndSortMarkets(selected, { ...filters, query: "" });
@@ -342,7 +368,7 @@ export async function GET(request: Request) {
     totalGroups = groups.size;
     selected = [...groups.values()].slice(0, limit).flat();
   }
-  const opportunities = selected.map((market) => ({
+  const opportunities = board ? selected.map(compactBoardRow) : selected.map((market) => ({
       ...market,
       resolutionRules: null,
       model: {

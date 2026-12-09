@@ -1,10 +1,10 @@
 // Railway-free scheduler. Market refresh uses the same bounded, leased
 // maintenance path as the browser. No secret is sent to the public read route.
-const origin = "https://huddlemark-nik-s-projects-858335de.vercel.app";
+const origin = "https://huddlemark.vercel.app";
 const routes = new Map([
-  ["/markets", "/api/markets"],
+  ["/markets", "/api/markets?job=markets"],
   ["/nflverse", "/api/cron/nflverse"],
-  ["/scorecards", "/api/cron/scorecards"],
+  ["/scorecards", "/api/markets?job=scorecards"],
   ["/grading", "/api/cron/grading"],
 ]);
 export default {
@@ -16,16 +16,16 @@ export default {
     }
     const secret = process.env.CRON_SECRET;
     const publicRead = path === "/markets";
-    if (!publicRead && !secret) return Response.json({ error: "Scheduler not configured" }, { status: 503 });
+    if (!secret) return Response.json({ error: "Scheduler not configured" }, { status: 503 });
     try {
       const reply = await fetch(new URL(route, origin), {
-        headers: publicRead ? { Accept: "application/json" } : { Authorization: `Bearer ${secret}` },
+        headers: { Accept: "application/json", Authorization: `Bearer ${secret}` },
         redirect: "error",
         signal: AbortSignal.timeout(60_000),
       });
       if (!reply.ok) {
         console.error("[huddlemark-scheduler] failed", route, reply.status);
-        return Response.json({ ok: false, job: route, status: reply.status }, { status: 502 });
+        return Response.json({ ok: false, job: route, status: reply.status });
       }
       const result = await reply.json();
       if (publicRead) {
@@ -36,7 +36,7 @@ export default {
       return Response.json({ ok: true, job: route, status: reply.status });
     } catch (error) {
       console.error("[huddlemark-scheduler] failed", route, String(error));
-      return Response.json({ ok: false, job: route }, { status: 502 });
+      return Response.json({ ok: false, job: route });
     }
   },
 };

@@ -30,9 +30,9 @@ const mobileLinks = desktopLinks.filter(
   ([, href]) => href !== "/sources",
 );
 
-export function SiteHeader() {
+export function SiteHeader({readOnlyPreview=false}:{readOnlyPreview?:boolean}={}) {
   const pathname = usePathname();
-  const tickerGames = useTickerGames();
+  const tickerGames = useTickerGames(3500);
 
   return (
     <>
@@ -91,7 +91,7 @@ export function SiteHeader() {
               <Database className="size-4" />
             </a>
             <ThemeToggle />
-            <AccountMenu />
+            {!readOnlyPreview?<AccountMenu />:null}
           </div>
           </div>
         </div>

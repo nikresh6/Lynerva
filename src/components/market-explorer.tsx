@@ -100,15 +100,15 @@ function FeedStatus({ data }: { data: ReturnType<typeof useBoardMarkets> }) {
       <span className="feed-pill text-muted">
         <span className={refreshing ? "refresh-dot is-refreshing" : "refresh-dot"} />
         {refreshing
-          ? "Refreshing live odds"
+          ? "Reading saved board"
           : `${ratedCount} markets rated · ${displayedCount} ranked picks`}
       </span>
       <span className="feed-pill text-muted">
-        Odds refreshed {fetchedAt ? relativeTime(fetchedAt) : "just now"}
+        Last capture {fetchedAt ? relativeTime(fetchedAt) : "unavailable"}
       </span>
       {stale ? (
         <span className="feed-pill border-warning/30 bg-warning-bg text-warning">
-          Saved prices · verify current Kalshi quotes before wagering
+          Saved snapshot · current prices unavailable
         </span>
       ) : null}
       {error ? (
@@ -137,16 +137,16 @@ function MarketSyncState({
     >
       <div className="flex min-w-0 items-start gap-3">
         <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-background text-muted">
-          <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
+          <RefreshCw className={refreshing?"size-4 animate-spin":"size-4"} aria-hidden="true" />
         </span>
         <div className="min-w-0">
           <p className="text-sm font-semibold text-foreground">
-            Syncing the NFL board
+            {refreshing?"Loading forecasts":"Forecast feed unavailable"}
           </p>
           <p className="mt-1 max-w-xl text-xs leading-5 text-muted">
             {hasResultsShortlist
-              ? "Results picks are ready. Waiting for the current market feed so we can show their cards."
-              : "Refreshing market prices and projections. Your picks will appear when the feed is ready."}
+              ? "A Results shortlist exists, but the current board could not be loaded."
+              : "Collection runs separately. Retry to read the saved board."}
           </p>
         </div>
       </div>
@@ -560,7 +560,7 @@ export function MarketExplorer({
       ) : null}
 
       {opportunities.length === 0 &&
-      (loading || refreshing || Boolean(error) || resultsStarKeys.size > 0) ? (
+      (loading || refreshing || Boolean(error)) ? (
         <MarketSyncState
           hasResultsShortlist={resultsStarKeys.size > 0}
           refreshing={refreshing}
@@ -571,7 +571,9 @@ export function MarketExplorer({
       ) : (
         <MarketTable
           markets={visible}
-          resultsStarKeys={resultsStarKeys}
+          capturedAt={board.fetchedAt}
+          savedOnly={Boolean(board.stale)}
+          resultsStarKeys={board.stale?new Set():resultsStarKeys}
           resultsOnly={resultsOnly}
           emptyMessage={
             filters.query.trim()
@@ -582,7 +584,7 @@ export function MarketExplorer({
           }
         />
       )}
-      {board.hasMore && !resultsOnly ? <div className="mt-5 flex justify-center"><button type="button" disabled={refreshing} onClick={board.loadMore} className="h-11 rounded-xl border bg-surface px-5 text-xs font-semibold disabled:opacity-50">Load 30 more</button></div> : null}
+      {board.hasMore && !resultsOnly ? <div className="mt-5 flex justify-center"><button type="button" disabled={refreshing} onClick={board.loadMore} className="h-11 rounded-xl border bg-surface px-5 text-xs font-semibold disabled:opacity-50">Load 12 more</button></div> : null}
     </>
   );
 }

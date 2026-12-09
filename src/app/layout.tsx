@@ -39,7 +39,8 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
           {themeScript}
         </Script>
         <MarketDataProvider>
-          <SiteHeader />
+          <SiteHeader readOnlyPreview={process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true"}/>
+          {process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true"?<p className="border-b px-4 py-2 text-center text-xs text-muted">Read-only preview. Saved public data only.</p>:null}
           <main className="mx-auto w-full max-w-[1480px] px-3 pb-24 pt-5 sm:px-6 sm:pb-12 sm:pt-8 lg:px-8">
             {children}
           </main>

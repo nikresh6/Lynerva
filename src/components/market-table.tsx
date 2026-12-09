@@ -117,11 +117,7 @@ function scoreTone(score: number | null) {
 }
 
 function scoreLabel(score: number | null) {
-  if ((score ?? 0) >= 80) return "Elite setup";
-  if ((score ?? 0) >= 72) return "Strong setup";
-  if ((score ?? 0) >= 60) return "Worth a look";
-  if ((score ?? 0) >= 52) return "Watchlist";
-  return "Thin edge";
+  return score===null?"Unrated":"Model score";
 }
 
 function edgeLabel(market: MarketOpportunity) {
@@ -1115,7 +1111,7 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
   );
 }
 
-export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose: () => void }) {
+export function BetLab({ market, onClose, savedOnly=false }: { market: MarketOpportunity; onClose: () => void; savedOnly?:boolean }) {
   const title = displayMarketTitle(market);
   const subject = market.canonical?.subject ?? "";
   const visuals = usePlayerVisuals(subject ? [subject] : []);
@@ -1144,6 +1140,7 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
   }, [onClose]);
 
   const track = () => {
+    if(savedOnly)return;
     try {
       localStorage.setItem(
         "lynerva-track-draft",
@@ -1184,6 +1181,7 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
         </div>
 
         <div className="space-y-4 p-5 sm:p-7">
+          {savedOnly?<p className="rounded-lg border p-3 text-xs text-muted">Saved observation. Price, model evidence and score are from the recorded snapshot, not a current market.</p>:null}
           {market.scoreMovement && Math.abs(market.scoreMovement.delta) >= 2 ? (
             <section className="rounded-2xl border bg-background p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1281,7 +1279,7 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
               ) : null}
               {profit !== null ? (
                 <p>
-                  At the current price, risking $100 would profit about{" "}
+                  At the observed price, a hypothetical $100 position would profit about{" "}
                   <strong className="text-foreground">${profit.toFixed(0)}</strong>{" "}
                   if it wins. That payout is considered together with hit chance,
                   not treated as upside by itself.
@@ -1292,7 +1290,7 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
 
           <ModelInputs market={market} />
           <PastPerformance market={market} />
-          <WeatherCard key={market.platformMarketId} market={market} />
+          {!savedOnly?<WeatherCard key={market.platformMarketId} market={market} />:null}
 
           <section className="rounded-2xl border bg-background p-4">
             <h3 className="text-sm font-semibold">Bet details</h3>
@@ -1304,12 +1302,12 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
             </div>
           </section>
 
-          <div className="flex flex-wrap gap-2">
+          {!savedOnly?<div className="flex flex-wrap gap-2">
             <button type="button" onClick={track} className="primary-action rounded-lg px-4 py-2.5 text-xs font-semibold">Track this bet</button>
             <a href={market.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold">
               Open on {titleCase(market.platform)} <ExternalLink size={12} />
             </a>
-          </div>
+          </div>:null}
 
           <p className="text-[10px] leading-4 text-faint">
             Pick Score ranks opportunities; it is not the chance that the bet wins. Weather loads separately so it does not slow the main board.
@@ -1320,23 +1318,35 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
   );
 }
 
+function SavedDetail({market,capturedAt,onClose,savedOnly}:{market:MarketOpportunity;capturedAt:string;onClose:()=>void;savedOnly:boolean}){
+ const [detail,setDetail]=useState<{market:MarketOpportunity;stale:boolean}|null>(null),[failed,setFailed]=useState(false);
+ const key=resultsPickKey({platform:market.platform,platformMarketId:market.platformMarketId,platformOutcomeId:market.platformOutcomeId,side:market.recommendedSide});
+ useEffect(()=>{const controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),5000);setFailed(false);setDetail(null);fetch("/api/markets?"+new URLSearchParams({detail:key,capture:capturedAt,quote:market.updatedAt,saved:savedOnly?"1":"0"}),{signal:controller.signal}).then(async r=>{if(!r.ok)throw Error("Saved detail unavailable");return await r.json() as {market:MarketOpportunity;stale:boolean};}).then(d=>{if(!controller.signal.aborted)setDetail(d);}).catch(()=>{setFailed(true);}).finally(()=>window.clearTimeout(timeout));return()=>{window.clearTimeout(timeout);controller.abort();};},[key,capturedAt,market.updatedAt,savedOnly]);
+ if(detail)return <BetLab market={detail.market} savedOnly={savedOnly||detail.stale} onClose={onClose}/>;
+ return <div role="dialog" aria-modal="true" className="fixed inset-0 z-[70] grid place-items-center bg-[var(--overlay)] p-4"><section className="w-full max-w-sm rounded-xl border bg-surface p-5"><h2 className="font-semibold">{failed?"Saved details unavailable":"Loading player details"}</h2><p className="mt-2 text-sm text-muted">{failed?"The saved snapshot changed or could not be read. Refresh the board.":"Reading the original model evidence."}</p><button type="button" onClick={onClose} className="mt-4 w-full rounded-lg border px-4 py-3 text-xs">Close</button></section></div>;
+}
+
 export function MarketTable({
   markets,
   emptyMessage = "No NFL markets match these filters.",
   resultsStarKeys = new Set<string>(),
   resultsOnly = false,
+  capturedAt,
+  savedOnly=false,
 }: {
   markets: MarketOpportunity[];
   emptyMessage?: string;
   resultsStarKeys?: ReadonlySet<string>;
   resultsOnly?: boolean;
+  capturedAt?:string;
+  savedOnly?:boolean;
 }) {
   const [selected, setSelected] = useState<MarketOpportunity | null>(null);
   const [alternateGroup, setAlternateGroup] = useState<{ key: string; lines: MarketOpportunity[] } | null>(null);
   
 
   const groups = useMemo(() => {
-    const sorted = markets.toSorted((a, b) => (b.lynervaScore ?? -1) - (a.lynervaScore ?? -1));
+    const sorted = markets;
     if (resultsOnly) {
       // Every starred market is individually visible; don't group a Results
       // selection as a hidden alternate or truncate it to top-30 score rank.
@@ -1362,10 +1372,7 @@ export function MarketTable({
       map.set(key, group);
     }
     const allGroups = [...map.entries()]
-      .map(([key, lines]) => ({ key, lines, best: lines[0]! }))
-      .toSorted(
-        (a, b) => (b.best.lynervaScore ?? -1) - (a.best.lynervaScore ?? -1),
-      );
+      .map(([key, lines]) => ({ key, lines, best: lines[0]! }));
 
     // The board is a pure score ranking. Stat-family differences belong in
     // probability calibration, never in forced leaderboard slots.
@@ -1425,7 +1432,7 @@ export function MarketTable({
                     <div className="flex flex-wrap items-center gap-2">
                       <PlatformMark platform={market.platform} />
                       <span className="opportunity-label rounded-full px-2 py-0.5 text-[9px] font-semibold">
-                        {scoreLabel(market.lynervaScore)}
+                        {savedOnly?"Saved score":scoreLabel(market.lynervaScore)}
                       </span>
                       {edgeLabel(market) ? (
                         <span className="rounded-full bg-positive-bg px-2 py-0.5 text-[9px] font-semibold text-positive">
@@ -1476,7 +1483,7 @@ export function MarketTable({
                 </div>
 
                 <div className="metric-strip mt-4 grid grid-cols-2 gap-x-5 gap-y-3 rounded-xl border border-transparent bg-background p-3.5 sm:grid-cols-4 sm:gap-3">
-                  <Metric label="Market" value={formatPercent(market.executablePriceBps)} />
+                  <Metric label={savedOnly?"Saved price":"Market"} value={formatPercent(market.executablePriceBps)} />
                   <Metric label="Model" value={formatPercent(market.recommendedProbabilityBps)} emphasis />
                   <Metric label="Role-adjusted" value={rate === null ? "n/a" : `${rate}%`} />
                   <Metric label="$100 profit" value={profit === null ? "—" : `$${profit.toFixed(0)}`} />
@@ -1554,7 +1561,7 @@ export function MarketTable({
         </div>
       ) : null}
 
-      {selected ? <BetLab market={selected} onClose={() => setSelected(null)} /> : null}
+      {selected ? capturedAt?<SavedDetail key={selected.platformMarketId+":"+selected.recommendedSide+":"+capturedAt} market={selected} capturedAt={capturedAt} savedOnly={savedOnly} onClose={()=>setSelected(null)}/>:<BetLab market={selected} savedOnly={savedOnly} onClose={()=>setSelected(null)}/> : null}
     </>
   );
 }

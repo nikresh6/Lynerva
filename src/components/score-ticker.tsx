@@ -46,7 +46,7 @@ function readScoreboard() {
   return sharedRequest;
 }
 
-export function useTickerGames() {
+export function useTickerGames(initialDelay=0) {
   const [games, setGames] = useState<LiveNflGame[]>(() => sharedGames);
 
   useEffect(() => {
@@ -73,14 +73,14 @@ export function useTickerGames() {
       window.clearTimeout(timer);
       if (document.visibilityState === "visible") void refresh();
     };
-    void refresh();
+    timer=window.setTimeout(()=>void refresh(),initialDelay);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, []);
+  }, [initialDelay]);
 
   return useMemo(
     () => games.filter(game => game.home.team !== "—" && game.away.team !== "—")

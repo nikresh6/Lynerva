@@ -1213,6 +1213,7 @@ function withoutExpiredPreviews(weeks: WeeklyScorecard[], fresh: boolean) {
 
 export async function getWeeklyScorecards(): Promise<WeeklyScorecard[]> {
   await restoreScorecardCache();
+  if(process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true")return scorecardCache?withoutExpiredPreviews(scorecardCache.weeks,false):[];
   if (scorecardCache && Date.now() - scorecardCache.at < 5 * 60_000) {
     return withoutExpiredPreviews(scorecardCache.weeks, true);
   }

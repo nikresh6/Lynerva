@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { usePathname } from "next/navigation";
+import {BOARD_GROUPS,isSavedOnly} from "@/lib/markets/board-transport";
 import type { MarketOpportunity, Platform, ScoreMovement } from "@/lib/markets/types";
 
 export interface ProviderSummary {
@@ -311,7 +312,7 @@ export function MarketDataProvider({
       setRefreshing(true);
       try {
         const controller = new AbortController();
-        const timeout = window.setTimeout(() => controller.abort(), 12_000);
+        const timeout = window.setTimeout(() => controller.abort(), 5000);
         let response: Response;
         try {
           const headers: Record<string, string> = { Accept: "application/json" };
@@ -477,8 +478,8 @@ const boardEtags = new Map<string, string>();
 const blankBoard: BoardPayload = { opportunities: [], providers: [], ratedCount: 0, displayedCount: 0, fetchedAt: "", totalGroups: 0 };
 
 export function useBoardMarkets(query: string, live = false, enabled = true) {
-  const [page, setPage] = useState({ query, limit: 30 });
-  const limit = page.query === query ? page.limit : 30;
+  const [page, setPage] = useState({ query, limit: BOARD_GROUPS });
+  const limit = page.query === query ? page.limit : BOARD_GROUPS;
   const key = query + "&limit=" + limit;
   const [snapshot, setSnapshot] = useState<{ key: string; data: BoardPayload } | null>(null);
   const [pending, setPending] = useState(false);
@@ -494,7 +495,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
       const controller = new AbortController();
       requestRef.current = controller;
       setPending(true);
-      const timeout = window.setTimeout(() => controller.abort(), 12_000);
+      const timeout = window.setTimeout(() => controller.abort(), 5000);
       try {
         const etag = boardEtags.get(key);
         const response = await fetch("/api/markets?board=1&" + key, { signal: controller.signal,
@@ -509,9 +510,8 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
         if (disposed) return;
         const nextEtag = response.headers.get("etag");
         if (nextEtag) boardEtags.set(key, nextEtag); else boardEtags.delete(key);
-        setSnapshot(previous => {
-          const earlier = previous?.key === key ? previous.data : boardCache.get(key);
-          const data = earlier ? { ...next, ...annotateMovements(earlier, next) } : next;
+        setSnapshot(() => {
+          const data = next; // Preserve the actual published score, not an older client-side score.
           boardCache.set(key, data);
           while (boardCache.size > 12) {
             const first = boardCache.keys().next().value;
@@ -546,11 +546,11 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
   const data = snapshot?.key === key ? snapshot.data : boardCache.get(key) ?? (sameScope ? snapshot!.data : blankBoard);
   const error = failure?.key === key ? failure.message : null;
   return {
-    ...data, stale: data.stale || Boolean(error && data.fetchedAt),
+    ...data, stale: Boolean(data.fetchedAt)&&isSavedOnly(data.fetchedAt,Date.now(),Boolean(data.stale||error)),
     loading: enabled && !data.fetchedAt && !error,
     refreshing: enabled && pending, error, refresh,
     hasMore: (data.totalGroups ?? 0) > limit && limit < 300,
-    loadMore: () => setPage({ query, limit: Math.min(limit + 30, 300) }),
+    loadMore: () => setPage({ query, limit: Math.min(limit + BOARD_GROUPS, 300) }),
   };
 }
 
@@ -606,11 +606,11 @@ export function useResultsStars(enabled = true) {
         nextAttempt = Date.now() + 30_000;
       } finally { loading = false; }
     };
-    void load();
+    const initialTimer=window.setTimeout(()=>void load(),1600);
     const interval = window.setInterval(() => { if (document.visibilityState === "visible") { update(); void load(); } }, 15_000);
     const onVisible = () => { if (document.visibilityState === "visible") { update(); void load(); } };
     document.addEventListener("visibilitychange", onVisible);
-    return () => { disposed = true; window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
+    return () => { disposed = true; window.clearTimeout(initialTimer); window.clearInterval(interval); document.removeEventListener("visibilitychange", onVisible); };
   }, [enabled]);
   return { keys, unavailable };
 }
