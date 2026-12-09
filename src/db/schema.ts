@@ -674,7 +674,7 @@ export const researchPushDevices=pgTable("research_push_devices",{
  id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>user.id,{onDelete:"cascade"}),
  endpoint:text("endpoint").notNull(),p256dh:text("p256dh").notNull(),authSecret:text("auth_secret").notNull(),timezone:text("timezone").notNull(),
  enabledAt:timestamp("enabled_at",{withTimezone:true,mode:"date"}).notNull().defaultNow(),
- lastAttemptAt:timestamp("last_attempt_at",{withTimezone:true,mode:"date"}),lastEvent:text("last_event"),lastStatus:text("last_status"),
+ lastAttemptAt:timestamp("last_attempt_at",{withTimezone:true,mode:"date"}),lastEvent:text("last_event"),lastStatus:text("last_status"),topics:integer("topics").notNull().default(12),lastEvents:jsonb("last_events").notNull().default({}),
 },t=>[index("research_push_user_idx").on(t.userId)]);
 
 export const researchBookmarks=pgTable("research_bookmarks",{

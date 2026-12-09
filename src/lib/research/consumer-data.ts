@@ -24,9 +24,9 @@ const readBrief=unstable_cache(async()=>{
  const weeks=Array.isArray(results.weeks)?results.weeks as WeeklyScorecard[]:[];
  const last=weeks.find(w=>w.settled>0)??null;
  const games:Game[]=(Array.isArray(r.games)?r.games:[]).flatMap((raw:unknown)=>{const g=record(raw),kickoff=iso(g.kickoff_at);return kickoff&&g.home_team&&g.away_team?[{id:String(g.id),home:String(g.home_team),away:String(g.away_team),kickoff,week:g.week==null?null:Number(g.week),stadium:g.stadium==null?null:String(g.stadium),roof:g.roof==null?null:String(g.roof)}]:[];});
- return {marketAt,snapshot,rated:typeof summary.ratedCount==="number"?summary.ratedCount:null,resultsAt:iso(results.at),last:last?{key:last.key,label:last.label,hits:last.hits,misses:last.misses,settled:last.settled,profit:last.profitOnTen,roi:last.roi}:null,researchAt:iso(r.research_at),scheduleAt:iso(r.schedule_at),games};
+ return {marketAt,stored,snapshot,rated:typeof summary.ratedCount==="number"?summary.ratedCount:null,resultsAt:iso(results.at),last:last?{key:last.key,label:last.label,hits:last.hits,misses:last.misses,settled:last.settled,profit:last.profitOnTen,roi:last.roi}:null,researchAt:iso(r.research_at),scheduleAt:iso(r.schedule_at),games};
 },["consumer-brief-v1"],{revalidate:60});
-export async function getBrief(){return bounded(readBrief(),null);}
+export async function getBrief(){const b=await bounded(readBrief(),null);if(!b)return null;const now=Date.now();return {...b,snapshot:snapshotMetadata(b.marketAt,b.stored?Date.parse(b.stored):0,600000,now),games:b.games.filter(g=>Date.parse(g.kickoff)>now)};}
 const readResults=unstable_cache(async()=>{
  const rows=await getDb().execute(sql`SELECT payload,stored_at FROM market_feed_cache WHERE id='scorecards:v1'`);
  const r=rows[0];if(!Array.isArray(r?.payload))return null;

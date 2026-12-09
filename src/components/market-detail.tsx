@@ -1,4 +1,5 @@
 "use client";
+import {ResearchReferenceButton} from "./research-reference-button";
 
 import { CloudSun, ExternalLink, FlaskConical, HeartPulse, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -1062,7 +1063,7 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
           <WeatherCard key={market.platformMarketId} market={market} />
 
           <section className="rounded-2xl border bg-background p-4">
-            <h3 className="text-sm font-semibold">Bet details</h3>
+            <h3 className="text-sm font-semibold">Saved contract reference</h3>
             <div className="mt-3 grid grid-cols-2 gap-4 text-xs">
               <div><div className="text-faint">Platform</div><div className="mt-1 font-medium capitalize">{market.platform}</div></div>
               <div><div className="text-faint">Updated</div><div className="mt-1 font-medium">{relativeTime(market.updatedAt)}</div></div>
@@ -1071,8 +1072,9 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
             </div>
           </section>
 
+          <ResearchReferenceButton market={market}/>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={track} className="primary-action rounded-lg px-4 py-2.5 text-xs font-semibold">Track this bet</button>
+            <button type="button" onClick={track} className="primary-action rounded-lg px-4 py-2.5 text-xs font-semibold">Open tracker draft</button>
             <a href={market.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold">
               Open on {titleCase(market.platform)} <ExternalLink size={12} />
             </a>

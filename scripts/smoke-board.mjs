@@ -36,4 +36,11 @@ try{
  const cron=await fetch(origin+"/api/cron/markets");
  assert.equal(cron.status,401);
  console.log("Board paging, read-only invariant and authenticated cron boundary verified.");
+ for(const [path,expected] of [["/","Your research desk"],["/explore","Explore forecasts"],["/results","The record"],["/intelligence","Beyond the numbers"],["/profile","Your workspace"],["/updates","Your updates"],["/app-settings","Your update preferences"]]){
+  const began=performance.now(),reply=await fetch(origin+path,{signal:AbortSignal.timeout(5000)});assert.equal(reply.status,200,path);const html=await reply.text();assert.ok(html.includes(expected),path+" missing expected screen");console.log("Consumer route",path,Math.round(performance.now()-began),"ms",html.length,"bytes");
+ }
+ const manifest=await fetch(origin+"/manifest.webmanifest");assert.equal(manifest.status,200);assert.equal((await manifest.json()).display,"standalone");
+ const sw=await fetch(origin+"/huddlemark-sw.js");assert.equal(sw.status,200);assert.ok((await sw.text()).includes("Pregame research updated"));
+ assert.equal((await db`SELECT count(*)::int AS n FROM operational_job_runs`)[0].n,before,"Consumer page reads must not start jobs");
+
 }finally{server?.kill("SIGTERM");await db.end();}

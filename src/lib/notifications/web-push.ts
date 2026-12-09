@@ -1,7 +1,7 @@
 // RFC 8291 single-record aes128gcm and RFC 8292 VAPID. No external SDK or
 // paid delivery service. Never log endpoint, encryption keys or JWT.
 import {createECDH,createHmac,createCipheriv,createPrivateKey,sign,randomBytes} from "node:crypto";
-import {safePushEndpoint} from "./policy";
+import {safePushEndpoint,type ResearchNotificationKind} from "./policy";
 export function decodeKey(v:string,bytes:number){
  if(!/^[A-Za-z0-9_-]+$/.test(v))throw Error("Invalid key");
  const b=Buffer.from(v,"base64url");if(b.length!==bytes||b.toString("base64url")!==v)throw Error("Invalid key");return b;
@@ -36,7 +36,7 @@ export function vapidAuthorization(endpoint:string,config:NonNullable<ReturnType
  const jwt=b64({typ:"JWT",alg:"ES256"})+"."+b64({aud:new URL(endpoint).origin,exp:Math.floor(now/1000)+3600,sub:config.subject});
  return "vapid t="+jwt+"."+sign("sha256",Buffer.from(jwt),{key,dsaEncoding:"ieee-p1363"}).toString("base64url")+", k="+config.pub;
 }
-export async function sendResearchPush(device:{endpoint:string;p256dh:string;auth_secret:string},kind:"digest"|"status",config:NonNullable<ReturnType<typeof pushConfig>>){
+export async function sendResearchPush(device:{endpoint:string;p256dh:string;auth_secret:string},kind:ResearchNotificationKind,config:NonNullable<ReturnType<typeof pushConfig>>){
  if(!safePushEndpoint(device.endpoint)||!validDeviceKeys(device.p256dh,device.auth_secret))return "invalid";
  const body=encryptPush(JSON.stringify({kind}),decodeKey(device.p256dh,65),decodeKey(device.auth_secret,16));
  const reply=await fetch(device.endpoint,{method:"POST",headers:{Authorization:vapidAuthorization(device.endpoint,config),"Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream",TTL:"300",Urgency:"normal"},body:new Uint8Array(body),redirect:"error",signal:AbortSignal.timeout(7000)});

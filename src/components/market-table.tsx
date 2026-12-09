@@ -7,6 +7,7 @@ import { formatPercent } from "@/lib/utils";
 import { SubjectVisual } from "./subject-visual";
 import { usePlayerVisuals } from "./player-visuals";
 import { BetLab } from "./lazy-bet-lab";
+import {ResearchReferenceButton} from "./research-reference-button";
 import { displayMarketTitle, displayContext, displayPickSide, profitOn100, hitRate, ScoreRing } from "./market-card-ui";
 export { BetLab } from "./lazy-bet-lab";
 export function MarketTable({
@@ -89,7 +90,7 @@ export function MarketTable({
             <div className="mt-5 space-y-3"><div><div className="flex justify-between text-xs mb-1.5"><span className="text-muted">Market probability</span><span className="font-semibold tabular">{formatPercent(price)}</span></div><div className="hm-metric-track"><span className="bg-muted/60" style={{width:pct(price)+"%"}}/></div></div><div><div className="flex justify-between text-xs mb-1.5"><span className="text-accent font-medium">Model estimate</span><span className="font-semibold tabular">{formatPercent(prob)}</span></div><div className="hm-metric-track"><span className="bg-accent" style={{width:pct(prob)+"%"}}/></div></div></div>
             <div className="flex flex-wrap items-center gap-2 mt-4 text-xs"><span className="hm-tag">{components?.projectionSourceCount??0} projection sources</span>{rate!==null?<span className="hm-tag">{rate}% role-adjusted history</span>:null}{components?.injuryRisk&&components.injuryRisk!=="low"?<span className="hm-tag text-warning">Injury context</span>:null}</div>
             <div className="mt-4 flex justify-between items-center border-t pt-3 text-xs"><span className="text-muted">{market.modelObservation?"Saved model observation":"Legacy observation"}</span><span className="font-semibold text-accent inline-flex items-center gap-1">View research <ChevronDown size={15} className="-rotate-90"/></span></div>
-          </button>{alternates.length?<button type="button" onClick={()=>setAlternateGroup({key,lines:alternates})} className="flex w-full min-h-11 items-center justify-between border-t px-4 py-3 text-xs text-muted"><span>{alternates.length} alternate lines {alternates.some(alt=>resultsStarKeys.has(resultsPickKey({platform:alt.platform,platformMarketId:alt.platformMarketId,platformOutcomeId:alt.platformOutcomeId,side:alt.recommendedSide})))?<Star className="inline size-3 fill-current text-amber-500" aria-label="Shortlisted alternate"/>:null}</span><ChevronDown size={15}/></button>:null}</article>;
+          </button><ResearchReferenceButton market={market}/>{alternates.length?<button type="button" onClick={()=>setAlternateGroup({key,lines:alternates})} className="flex w-full min-h-11 items-center justify-between border-t px-4 py-3 text-xs text-muted"><span>{alternates.length} alternate lines {alternates.some(alt=>resultsStarKeys.has(resultsPickKey({platform:alt.platform,platformMarketId:alt.platformMarketId,platformOutcomeId:alt.platformOutcomeId,side:alt.recommendedSide})))?<Star className="inline size-3 fill-current text-amber-500" aria-label="Shortlisted alternate"/>:null}</span><ChevronDown size={15}/></button>:null}</article>;
         })}
       </div>
 
