@@ -9,6 +9,15 @@ export interface PlayerVisualData {
 }
 
 const cache = new Map<string, PlayerVisualData | null>();
+const inflight = new Map<string, Promise<void>>();
+function loadVisualBatch(names:string[]){
+ const key=names.join('|');const active=inflight.get(key);if(active)return active;
+ const request=fetch('/api/player-visuals?'+new URLSearchParams({names:key}),{signal:AbortSignal.timeout(10_000)}).then(async reply=>{
+  if(!reply.ok)throw Error('Visuals unavailable');const body=await reply.json() as {players:Record<string,PlayerVisualData|null>};
+  for(const name of names){cache.delete(name);cache.set(name,body.players[name]??null);}
+  while(cache.size>1000){const first=cache.keys().next().value;if(first===undefined)break;cache.delete(first);}
+ }).finally(()=>inflight.delete(key));inflight.set(key,request);return request;
+}
 
 export function usePlayerVisuals(names: string[]) {
   const namesKey = names.join("|");
@@ -30,30 +39,13 @@ export function usePlayerVisuals(names: string[]) {
     const missing = stableNames.filter((name) => !cache.has(name));
     if (!missing.length) return;
 
-    const controller = new AbortController();
-    const params = new URLSearchParams({ names: missing.join("|") });
-
-    fetch(`/api/player-visuals?${params.toString()}`, {
-      signal: controller.signal,
-    })
-      .then((response) => (response.ok ? response.json() : Promise.reject()))
-      .then(
-        (payload: {
-          players: Record<string, PlayerVisualData | null>;
-        }) => {
-          for (const name of missing) {
-            cache.set(name, payload.players[name] ?? null);
-          }
-          setVersion((current) => current + 1);
-        },
-      )
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        for (const name of missing) cache.set(name, null);
-        setVersion((current) => current + 1);
-      });
-
-    return () => controller.abort();
+    let disposed=false;
+    // Server accepts 60 names; do not mark truncated names as absent. Shared
+    // batches are allowed to complete when a consumer unmounts.
+    const batches:string[][]=[];
+    for(let i=0;i<missing.length;i+=60)batches.push(missing.slice(i,i+60));
+    void Promise.allSettled(batches.map(loadVisualBatch)).then(()=>{if(!disposed)setVersion(v=>v+1);});
+    return()=>{disposed=true;};
   }, [stableNames]);
 
   return useMemo(() => {

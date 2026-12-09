@@ -1,6 +1,7 @@
 "use client";
 
 import { usePathname } from "next/navigation";
+import Link from "next/link";
 import {
   Activity,
   BarChart3,
@@ -39,7 +40,7 @@ export function SiteHeader() {
       <header className="sticky top-0 z-40 border-b bg-[var(--header)] backdrop-blur-2xl">
         <div className="mx-auto max-w-[1480px] px-4 sm:px-6 lg:px-8">
           <div className="flex min-h-14 flex-wrap items-center gap-x-4">
-          <a
+          <Link
             href="/"
             className="group inline-flex items-center gap-2.5 text-[15px] font-semibold tracking-[0.14em]"
           >
@@ -48,7 +49,7 @@ export function SiteHeader() {
               <span className="size-1.5 rounded-full bg-accent shadow-[0_0_10px_var(--accent-glow)]" />
             </span>
             HUDDLEMARK
-          </a>
+          </Link>
 
           <nav
             className="hidden shrink-0 items-center gap-1 sm:flex"
@@ -57,9 +58,9 @@ export function SiteHeader() {
             {desktopLinks.map(([label, href]) => {
               const active = pathname === href;
               return (
-                <a
+                <Link
                   key={href}
-                  href={href}
+                  href={href} prefetch={false}
                   aria-current={active ? "page" : undefined}
                   className={cn(
                     "relative rounded-lg px-3 py-1.5 text-[13px] transition-colors",
@@ -72,7 +73,7 @@ export function SiteHeader() {
                   {active ? (
                     <span className="absolute inset-x-3 -bottom-[9px] h-0.5 rounded-full bg-accent" />
                   ) : null}
-                </a>
+                </Link>
               );
             })}
           </nav>
@@ -80,7 +81,7 @@ export function SiteHeader() {
           <ScoreTicker games={tickerGames} />
 
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <a
+            <Link
               href="/sources"
               aria-label="Projection sources"
               className={cn(
@@ -89,7 +90,7 @@ export function SiteHeader() {
               )}
             >
               <Database className="size-4" />
-            </a>
+            </Link>
             <ThemeToggle />
             <AccountMenu />
           </div>
@@ -104,15 +105,15 @@ export function SiteHeader() {
         {mobileLinks.map(([label, href, Icon]) => {
           const active = pathname === href;
           return (
-            <a
+            <Link
               key={href}
-              href={href}
+              href={href} prefetch={false}
               aria-current={active ? "page" : undefined}
               className="mobile-nav-item flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl text-[9px] font-medium text-muted"
             >
               <Icon className="size-[17px]" strokeWidth={active ? 2.3 : 1.8} />
               <span className="truncate">{label}</span>
-            </a>
+            </Link>
           );
         })}
       </nav>

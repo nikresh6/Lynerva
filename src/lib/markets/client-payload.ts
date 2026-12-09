@@ -25,9 +25,10 @@ function groupKey(market: MarketOpportunity) {
   ].join(":");
 }
 
-function sideFacingOpportunity(
+export function sideFacingOpportunity(
   market: MarketOpportunity,
   side: MarketSide,
+  now = Date.now(),
 ): MarketOpportunity | null {
   if (market.model.probabilityBps === null) return null;
 
@@ -50,7 +51,7 @@ function sideFacingOpportunity(
         : market.spreadBps;
   const ageSeconds = Math.max(
     0,
-    (Date.now() - new Date(market.updatedAt).getTime()) / 1_000,
+    (now - new Date(market.updatedAt).getTime()) / 1_000,
   );
   const score = lynervaScore({
     probabilityBps,
@@ -92,12 +93,12 @@ function sideFacingOpportunity(
   };
 }
 
-function expandOverUnderSides(market: MarketOpportunity) {
+export function expandOverUnderSides(market: MarketOpportunity, now = Date.now()) {
   const direction = market.canonical?.direction;
   if (direction !== "over" && direction !== "under") return [market];
 
   return (["yes", "no"] as const)
-    .map((side) => sideFacingOpportunity(market, side))
+    .map((side) => sideFacingOpportunity(market, side, now))
     .filter((row): row is MarketOpportunity => row !== null);
 }
 
@@ -107,7 +108,7 @@ export function buildMarketClientPayload(payload: MarketsPayload) {
   );
   const priced = rated.filter(isPricedOpportunity);
   const opportunities = priced
-    .flatMap(expandOverUnderSides)
+    .flatMap(market => expandOverUnderSides(market, Date.parse(payload.fetchedAt)))
     .filter(isPricedOpportunity)
     .map((market) => ({
       ...market,

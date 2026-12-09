@@ -133,7 +133,7 @@ export function ResultsDashboard({ weeks: initialWeeks }: { weeks: WeeklyScoreca
         request = null;
       }
     };
-    const timer = window.setInterval(() => void refresh(), 30_000);
+    const timer = window.setInterval(() => { if(document.visibilityState === "visible") void refresh(); }, 120_000);
     document.addEventListener("visibilitychange", refresh);
     return () => {
       disposed = true;

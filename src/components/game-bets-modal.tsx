@@ -7,7 +7,7 @@ import { ArrowUpRight, Star, X } from "lucide-react";
 import type { LiveNflGame } from "@/lib/nfl/live";
 import type { MarketOpportunity } from "@/lib/markets/types";
 import { formatPercent, titleCase } from "@/lib/utils";
-import { BetLab } from "./market-table";
+import { BetLab } from "./lazy-bet-lab";
 import { useBoardMarkets, useResultsStars } from "./market-data-provider";
 import { resultsPickKey } from "@/lib/model/results-pick-key";
 import { PlatformMark } from "./platform-mark";
@@ -376,7 +376,7 @@ export function GameBetsModal({
                   </div>
                 ))}
               </div>
-            ) : gameMarkets.length ? (
+            ) : board.stale ? (<p className="p-6 text-sm text-muted">Only saved research is available. Open the full game board to inspect it.</p>) : gameMarkets.length ? (
               gameMarkets.map((market) => (
                 <BetRow
                   key={`${market.platform}:${market.platformMarketId}:${market.platformOutcomeId ?? "yes"}`}

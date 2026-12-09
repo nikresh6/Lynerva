@@ -39,39 +39,11 @@ interface MarketDataContextValue extends MarketClientPayload {
 
 const MarketDataContext = createContext<MarketDataContextValue | null>(null);
 
-const STORAGE_KEY = "lynerva-market-snapshot-v7";
-// Only hydrate from a very recent browser snapshot. A 30-minute cache made
-// cards appear to "randomly" jump seconds after page load when the immediate
-// live refresh replaced an old score with the current market.
-const STORAGE_MAX_AGE = 15 * 60_000;
-
 function routeNeedsMarkets(pathname: string) {
   return (
     pathname.startsWith("/builder") ||
     pathname.startsWith("/tracker")
   );
-}
-
-function readStored(): MarketClientPayload | null {
-  try {
-    for (const key of [STORAGE_KEY, "lynerva-market-snapshot-v5", "lynerva-market-snapshot-v4"]) {
-      const raw = localStorage.getItem(key);
-      if (!raw) continue;
-      const parsed = JSON.parse(raw) as MarketClientPayload & {
-        storedAt?: number;
-      };
-      if (
-        parsed.storedAt &&
-        Date.now() - parsed.storedAt <= STORAGE_MAX_AGE &&
-        Array.isArray(parsed.opportunities)
-      ) {
-        return parsed;
-      }
-    }
-    return null;
-  } catch {
-    return null;
-  }
 }
 
 function marketIdentity(market: MarketOpportunity) {
@@ -170,51 +142,6 @@ function movementBetween(
   };
 }
 
-function stabilizePublishedScore(
-  previous: MarketOpportunity,
-  current: MarketOpportunity,
-): MarketOpportunity {
-  if (
-    previous.lynervaScore === null ||
-    current.lynervaScore === null ||
-    previous.recommendedSide !== current.recommendedSide
-  ) {
-    return current;
-  }
-
-  const priceDelta =
-    previous.executablePriceBps === null || current.executablePriceBps === null
-      ? Number.POSITIVE_INFINITY
-      : Math.abs(
-          current.executablePriceBps - previous.executablePriceBps,
-        );
-  const probabilityDelta =
-    previous.recommendedProbabilityBps === null ||
-    current.recommendedProbabilityBps === null
-      ? Number.POSITIVE_INFINITY
-      : Math.abs(
-          current.recommendedProbabilityBps -
-            previous.recommendedProbabilityBps,
-        );
-
-  // The public score should not flap because a one-cent quote tick happened
-  // between two 60-second refreshes. Pregame requires a 2pp price/model move
-  // before publishing a new score. Live markets stay more responsive.
-  const thresholdBps = current.isLive ? 100 : 200;
-  const materialChange =
-    priceDelta >= thresholdBps || probabilityDelta >= thresholdBps;
-
-  if (materialChange || previous.lynervaScore === current.lynervaScore) {
-    return current;
-  }
-
-  return {
-    ...current,
-    lynervaScore: previous.lynervaScore,
-    scoreBreakdown: previous.scoreBreakdown,
-  };
-}
-
 function annotateMovements(
   previous: MarketClientPayload,
   next: MarketClientPayload,
@@ -227,33 +154,14 @@ function annotateMovements(
     ...next,
     opportunities: next.opportunities.map((market) => {
       const earlier = previousByKey.get(marketIdentity(market));
-      const stabilized = earlier
-        ? stabilizePublishedScore(earlier, market)
-        : market;
       return {
-        ...stabilized,
+        ...market,
         scoreMovement: earlier
-          ? movementBetween(earlier, stabilized)
+          ? movementBetween(earlier, market)
           : null,
       };
     }),
   };
-}
-
-function writeStored(payload: MarketClientPayload) {
-  // Serializing several thousand markets is useful for instant navigation, but
-  // doing it synchronously right after a network response can block the main
-  // thread on mobile. Let React paint first, then persist the same snapshot.
-  window.setTimeout(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify({ ...payload, storedAt: Date.now() }),
-      );
-    } catch {
-      // Storage is only an acceleration layer.
-    }
-  }, 0);
 }
 
 export function MarketDataProvider({
@@ -278,6 +186,7 @@ export function MarketDataProvider({
   });
   const [loading, setLoading] = useState(() => routeNeedsMarkets(pathname));
   const [refreshing, setRefreshing] = useState(false);
+  const [clock, setClock] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef<Promise<void> | null>(null);
   const lastSuccessfulRefreshAt = useRef(0);
@@ -333,7 +242,7 @@ export function MarketDataProvider({
         }
 
         if (response.status === 304) {
-          if (latestDataRef.current.opportunities.length === 0) {
+          if (!latestDataRef.current.snapshot) {
             setError("Market feed is still warming. Retrying.");
             scheduleRetry();
           } else {
@@ -354,7 +263,7 @@ export function MarketDataProvider({
         // successful market refresh or replace a verified board with it.
         if (
           payload.opportunities.length === 0 &&
-          payload.providers.length === 0
+          payload.providers.length === 0 && !payload.snapshot
         ) {
           setError("Market model is warming. Retrying automatically.");
           scheduleRetry();
@@ -365,19 +274,17 @@ export function MarketDataProvider({
         const annotated = annotateMovements(latestDataRef.current, payload);
         latestDataRef.current = annotated;
         setData(annotated);
-        writeStored(annotated);
         lastSuccessfulRefreshAt.current = Date.now();
         setError(null);
       } catch (caught) {
-        setData((current) => {
-          if (current.opportunities.length > 0) return current;
-          const stored = readStored();
-          if (stored) latestDataRef.current = stored;
-          return stored ?? current;
-        });
+        // Unavailable current observations must not remain usable by the builder.
+        const unavailable = { ...latestDataRef.current, stale: true, opportunities: [] };
+        latestDataRef.current = unavailable;
+        lastEtagRef.current = null;
+        setData(unavailable);
         setError(
           caught instanceof DOMException && caught.name === "AbortError"
-            ? "Live refresh delayed. Showing the last verified snapshot while Huddlemark retries."
+            ? "Saved market check delayed. Current market suggestions are unavailable."
             : caught instanceof Error
               ? caught.message
               : "Market feed unavailable",
@@ -400,20 +307,9 @@ export function MarketDataProvider({
       return;
     }
 
+    const clockTimer = window.setInterval(() => { if(document.visibilityState === "visible") setClock(Date.now()); }, 30_000);
     const intervalMs = 180_000;
     const elapsed = Date.now() - lastSuccessfulRefreshAt.current;
-
-    // Paint the last verified snapshot immediately so navigation never shows
-    // an empty board while the server refreshes projections in the background.
-    // Fresh data still replaces it as soon as the request completes.
-    if (lastSuccessfulRefreshAt.current === 0) {
-      const stored = readStored();
-      if (stored) {
-        latestDataRef.current = stored;
-        setData(stored);
-        setLoading(false);
-      }
-    }
 
     if (lastSuccessfulRefreshAt.current === 0 || elapsed >= intervalMs) {
       void refresh();
@@ -426,6 +322,7 @@ export function MarketDataProvider({
     }, intervalMs);
 
     const onVisibility = () => {
+      setClock(Date.now());
       if (
         document.visibilityState === "visible" &&
         Date.now() - lastSuccessfulRefreshAt.current >= intervalMs
@@ -437,6 +334,7 @@ export function MarketDataProvider({
 
     return () => {
       window.clearInterval(timer);
+      window.clearInterval(clockTimer);
       document.removeEventListener("visibilitychange", onVisibility);
       if (retryTimer.current !== null) {
         window.clearTimeout(retryTimer.current);
@@ -448,12 +346,13 @@ export function MarketDataProvider({
   const value = useMemo(
     () => ({
       ...data,
+      opportunities: data.stale || (data.snapshot?.asOf && Date.now()-Date.parse(data.snapshot.asOf)>=600_000) ? [] : data.opportunities.filter(m=>!!m.scheduledKickoffAt && Date.parse(m.scheduledKickoffAt)>Date.now()),
       loading,
       refreshing,
       error,
       refresh,
     }),
-    [data, error, loading, refreshing],
+    [data, error, loading, refreshing, clock, pathname],
   );
 
   return (
@@ -476,6 +375,27 @@ interface BoardPayload extends MarketClientPayload {
 }
 const boardCache = new Map<string, BoardPayload>();
 const boardEtags = new Map<string, string>();
+const boardRequests = new Map<string, Promise<BoardPayload>>();
+const boardCheckedAt = new Map<string, number>();
+function requestBoard(key: string, force: boolean) {
+  const active = boardRequests.get(key); if(active) return active;
+  const cached=boardCache.get(key);
+  if(!force && cached && Date.now()-(boardCheckedAt.get(key)??0)<15_000) return Promise.resolve(cached);
+  const promise=(async()=>{
+    const etag=boardEtags.get(key);
+    const reply=await fetch('/api/markets?board=1&'+key,{signal:AbortSignal.timeout(12_000),headers:etag&&cached?{'If-None-Match':etag}:{}});
+    if(reply.status===304&&cached){boardCheckedAt.set(key,Date.now());return cached;}
+    if(!reply.ok) throw Error('Board unavailable');
+    const next=await reply.json() as BoardPayload;
+    if(!next.snapshot&&!next.providers.length&&!next.opportunities.length) throw Error('Board unavailable');
+    const data=cached?{...next,...annotateMovements(cached,next)}:next;
+    boardCache.delete(key); boardCache.set(key,data);boardCheckedAt.set(key,Date.now());
+    const tag=reply.headers.get('etag');if(tag)boardEtags.set(key,tag);else boardEtags.delete(key);
+    while(boardCache.size>12){const first=boardCache.keys().next().value;if(first===undefined)break;boardCache.delete(first);boardEtags.delete(first);boardCheckedAt.delete(first);}
+    return data;
+  })().finally(()=>boardRequests.delete(key));
+  boardRequests.set(key,promise);return promise;
+}
 const blankBoard: BoardPayload = { opportunities: [], providers: [], ratedCount: 0, displayedCount: 0, fetchedAt: "", totalGroups: 0 };
 
 export function useBoardMarkets(query: string, live = false, enabled = true) {
@@ -485,70 +405,37 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
   const [snapshot, setSnapshot] = useState<{ key: string; data: BoardPayload } | null>(null);
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
-  const requestRef = useRef<AbortController | null>(null);
-  const [retry, setRetry] = useState(0);
-  const refresh = useCallback(async () => { setRetry(value => value + 1); }, []);
-  useEffect(() => {
-    if (!enabled) return;
-    let disposed = false;
-    const load = async () => {
-      if (disposed || requestRef.current) return;
-      const controller = new AbortController();
-      requestRef.current = controller;
-      setPending(true);
-      const timeout = window.setTimeout(() => controller.abort(), 12_000);
-      try {
-        const etag = boardEtags.get(key);
-        const response = await fetch("/api/markets?board=1&" + key, { signal: controller.signal,
-          headers: etag && boardCache.has(key) ? { "If-None-Match": etag } : {} });
-        if (response.status === 304 && boardCache.has(key)) {
-          if (!disposed) { setSnapshot({ key, data: boardCache.get(key)! }); setFailure(null); }
-          return;
-        }
-        if (!response.ok) throw new Error("Market refresh failed");
-        const next = await response.json() as BoardPayload;
-        if (!next.providers.length && !next.opportunities.length && !next.snapshot) throw new Error("Market feed is warming. Retrying.");
-        if (disposed) return;
-        const nextEtag = response.headers.get("etag");
-        if (nextEtag) boardEtags.set(key, nextEtag); else boardEtags.delete(key);
-        setSnapshot(previous => {
-          const earlier = previous?.key === key ? previous.data : boardCache.get(key);
-          const data = earlier ? { ...next, ...annotateMovements(earlier, next) } : next;
-          boardCache.set(key, data);
-          while (boardCache.size > 12) {
-            const first = boardCache.keys().next().value;
-            if (first === undefined) break;
-            boardCache.delete(first);
-            boardEtags.delete(first);
-          }
-          return { key, data };
-        });
-        setFailure(null);
-      } catch {
-        if (!disposed) setFailure({ key, message: "Market refresh delayed. Retrying automatically." });
-      } finally {
-        window.clearTimeout(timeout);
-        if (requestRef.current === controller) requestRef.current = null;
-        if (!disposed) setPending(false);
-      }
+  const [retry,setRetry]=useState(0);
+  const [,setClock]=useState(0);
+  const refresh=useCallback(async()=>{setRetry(v=>v+1);},[]);
+  useEffect(()=>{
+    if(!enabled)return;
+    let disposed=false, pendingRequest=false, timer:number|undefined;
+    let force=retry>0;
+    const load=async()=>{
+      if(disposed||pendingRequest||document.visibilityState!=="visible")return;
+      pendingRequest=true;setPending(true);
+      let delay=120_000;
+      try{
+        const data=await requestBoard(key,force);force=false;
+        if(!disposed){setSnapshot({key,data});setFailure(null);}
+        delay=data.snapshot?.status==="expired"?180_000:120_000;
+      }catch{if(!disposed)setFailure({key,message:"Saved research check delayed."});delay=60_000;}
+      finally{pendingRequest=false;if(!disposed){setPending(false);if(document.visibilityState==="visible")timer=window.setTimeout(load,delay);}}
     };
-    void load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") void load();
-    }, live ? 30_000 : 120_000);
-    return () => {
-      disposed = true;
-      requestRef.current?.abort();
-      requestRef.current = null;
-      window.clearInterval(timer);
-    };
-  }, [key, live, enabled, retry]);
+    // Coalesce rapid filter changes; request cache and in-flight registry are shared.
+    timer=window.setTimeout(load,150);
+    const clockTimer=window.setInterval(()=>{if(document.visibilityState==="visible")setClock(Date.now());},30_000);
+    const visible=()=>{window.clearTimeout(timer);if(document.visibilityState==="visible"){setClock(Date.now());void load();}};
+    document.addEventListener("visibilitychange",visible);
+    return()=>{disposed=true;window.clearTimeout(timer);window.clearInterval(clockTimer);document.removeEventListener("visibilitychange",visible);};
+  },[key,live,enabled,retry]);
   const previousKey = snapshot?.key;
   const sameScope = previousKey?.startsWith(query + "&limit=");
   const data = snapshot?.key === key ? snapshot.data : boardCache.get(key) ?? (sameScope ? snapshot!.data : blankBoard);
   const error = failure?.key === key ? failure.message : null;
   return {
-    ...data, stale: data.stale || Boolean(error && data.fetchedAt),
+    ...data, opportunities: data.opportunities.filter(m=>!!m.scheduledKickoffAt && Date.parse(m.scheduledKickoffAt)>Date.now()), stale: data.stale || Boolean(error && data.fetchedAt) || Boolean(data.snapshot?.asOf && Date.now()-Date.parse(data.snapshot.asOf)>=600_000),
     loading: enabled && !data.fetchedAt && !error,
     refreshing: enabled && pending, error, refresh,
     hasMore: (data.totalGroups ?? 0) > limit && limit < 300,
@@ -569,6 +456,7 @@ function activeStarKeys(snapshot: VerifiedStars | null) {
 }
 
 async function fetchVerifiedStars() {
+  if (verifiedStars && Date.now()-verifiedStars.at<60_000) return verifiedStars;
   if (starsRequest) return starsRequest;
   starsRequest = (async () => {
     const response = await fetch("/api/results/slated", { signal: AbortSignal.timeout(12_000) });

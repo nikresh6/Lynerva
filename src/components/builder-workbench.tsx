@@ -42,7 +42,7 @@ import type { MarketOpportunity } from "@/lib/markets/types";
 import { cn, formatEdge, formatPercent } from "@/lib/utils";
 import { PlatformMark } from "./platform-mark";
 import { useMarketData } from "./market-data-provider";
-import { BetLab } from "./market-table";
+import { BetLab } from "./lazy-bet-lab";
 import { SubjectVisual } from "./subject-visual";
 import { usePlayerVisuals } from "./player-visuals";
 

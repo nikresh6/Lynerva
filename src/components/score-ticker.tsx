@@ -29,7 +29,7 @@ let sharedRequest: Promise<LiveNflGame[]> | null = null;
 function scoreboardInterval(games: LiveNflGame[]) {
   if (games.some(game => game.state === "in")) return 15_000;
   if (games.some(game => game.state === "pre" && Math.abs(Date.parse(game.startsAt) - Date.now()) < 5 * 60_000)) return 30_000;
-  return 120_000;
+  return games.some(game=>game.state==='pre' && Date.parse(game.startsAt)-Date.now()<6*60*60_000) ? 120_000 : 300_000;
 }
 
 function readScoreboard() {
@@ -38,7 +38,8 @@ function readScoreboard() {
   sharedRequest = (async () => {
     const response = await fetch("/api/live-nfl", { signal: AbortSignal.timeout(10_000) });
     if (!response.ok) throw new Error("Scoreboard unavailable");
-    const payload = await response.json() as { games: LiveNflGame[] };
+    const payload = await response.json() as { games: LiveNflGame[]; stale?: boolean };
+    if(payload.stale) throw new Error("Scoreboard snapshot unavailable");
     sharedGames = payload.games;
     sharedAt = Date.now();
     return sharedGames;
