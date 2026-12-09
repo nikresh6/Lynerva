@@ -36,7 +36,7 @@ try{
  const cron=await fetch(origin+"/api/cron/markets");
  assert.equal(cron.status,401);
  console.log("Board paging, read-only invariant and authenticated cron boundary verified.");
- for(const [path,expected] of [["/","Model feed"],["/explore","Explore forecasts"],["/results","Frozen forecasts"],["/intelligence","Model intelligence"],["/profile","Your workspace"],["/updates","Your updates"],["/app-settings","Your update preferences"]]){
+ for(const [path,expected] of [["/","NFL Picks"],["/explore","NFL Picks"],["/results","Historical model scores"],["/intelligence","Model intelligence"],["/profile","Your workspace"],["/updates","Your updates"],["/app-settings","Your update preferences"]]){
   const began=performance.now(),reply=await fetch(origin+path,{signal:AbortSignal.timeout(5000)});assert.equal(reply.status,200,path);const html=await reply.text();assert.ok(html.includes(expected),path+" missing expected screen");console.log("Consumer route",path,Math.round(performance.now()-began),"ms",html.length,"bytes");
  }
  const manifest=await fetch(origin+"/manifest.webmanifest");assert.equal(manifest.status,200);assert.equal((await manifest.json()).display,"standalone");

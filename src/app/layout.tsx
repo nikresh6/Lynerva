@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { MarketDataProvider } from "@/components/market-data-provider";
-import { AppShell } from "@/components/app-shell";
+import { SiteHeader } from "@/components/site-header";
 import { PwaRegistration } from "@/components/pwa-registration";
 import "./globals.css";
 
@@ -46,7 +46,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         </Script>
         {!readOnlyPreview?<PwaRegistration />:null}
         <MarketDataProvider>
-          <AppShell preview={readOnlyPreview}>{children}</AppShell>
+          <SiteHeader readOnlyPreview={readOnlyPreview}/>
+          {readOnlyPreview?<p className="border-b px-4 py-2 text-center text-xs text-muted">Read-only preview · saved public data · accounts disabled</p>:null}
+          <main className="mx-auto w-full min-w-0 max-w-[1480px] px-3 pt-4 pb-24 sm:px-6 sm:pt-6 sm:pb-12 lg:px-8">{children}</main>
         </MarketDataProvider>
 
       </body>

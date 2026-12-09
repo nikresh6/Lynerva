@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import { usePathname } from "next/navigation";
+import {clientBoardView} from "@/lib/markets/client-board-policy";
 import type { SnapshotMetadata } from "@/lib/markets/snapshot-policy";
 import type { MarketOpportunity, Platform, ScoreMovement } from "@/lib/markets/types";
 
@@ -439,7 +440,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
   const data = snapshot?.key === key ? snapshot.data : boardCache.get(key) ?? (sameScope ? snapshot!.data : blankBoard);
   const error = failure?.key === key ? failure.message : null;
   return {
-    ...data, opportunities: data.opportunities.filter(m=>!!m.scheduledKickoffAt && Date.parse(m.scheduledKickoffAt)>Date.now()), stale: data.stale || Boolean(error && data.fetchedAt) || Boolean(data.snapshot?.asOf && Date.now()-Date.parse(data.snapshot.asOf)>=600_000),
+    ...data, ...clientBoardView(data,Date.now(),Boolean(error)),
     loading: enabled && !data.fetchedAt && !error,
     refreshing: enabled && pending, error, refresh,
     hasMore: (data.totalGroups ?? 0) > limit && limit < 300,

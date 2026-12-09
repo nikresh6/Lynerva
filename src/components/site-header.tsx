@@ -34,7 +34,7 @@ const mobileLinks = desktopLinks.filter(
 
 export function SiteHeader({readOnlyPreview=false}:{readOnlyPreview?:boolean}={}) {
   const pathname = usePathname();
-  const tickerGames = useTickerGames(2200);
+  const tickerGames = useTickerGames(4500);
 
   return (
     <>
@@ -57,7 +57,7 @@ export function SiteHeader({readOnlyPreview=false}:{readOnlyPreview?:boolean}={}
             aria-label="Primary navigation"
           >
             {desktopLinks.map(([label, href]) => {
-              const active = pathname === href;
+              const active = pathname === href || (href==="/"&&pathname==="/explore");
               return (
                 <Link
                   key={href}
@@ -92,7 +92,7 @@ export function SiteHeader({readOnlyPreview=false}:{readOnlyPreview?:boolean}={}
             >
               <Database className="size-4" />
             </Link>
-            <Link href="/app-settings" prefetch={false} aria-label="Install app and notifications" title="App and notifications" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface"><Bell className="size-4" /></Link>
+            <Link href="/updates" prefetch={false} aria-label="Research updates" title="Research updates" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface"><Bell className="size-4" /></Link>
             <ThemeToggle />
             {!readOnlyPreview?<AccountMenu />:null}
           </div>
@@ -105,7 +105,7 @@ export function SiteHeader({readOnlyPreview=false}:{readOnlyPreview?:boolean}={}
         aria-label="Mobile navigation"
       >
         {mobileLinks.map(([label, href, Icon]) => {
-          const active = pathname === href;
+          const active = pathname === href || (href==="/"&&pathname==="/explore");
           return (
             <Link
               key={href}

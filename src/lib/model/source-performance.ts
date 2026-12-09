@@ -892,7 +892,7 @@ export async function getProjectionSourcePerformance(season = 2026) {
         ),
       )
       .orderBy(desc(predictions.predictedAt))
-      .limit(50_000);
+      .limit(50_000).catch(()=>{console.warn("[sources] optional model comparison unavailable");return [];});
 
     type HuddlemarkProjectionSample = {
       statistic: string;
@@ -1043,7 +1043,7 @@ export async function getProjectionSourcePerformance(season = 2026) {
         ),
       )
       .orderBy(desc(predictions.predictedAt))
-      .limit(25_000);
+      .limit(25_000).catch(()=>{console.warn("[sources] optional moneyline comparison unavailable");return [];});
 
     const finalGames = new Map<
       string,
@@ -1263,32 +1263,7 @@ export async function getProjectionSourcePerformance(season = 2026) {
       ],
     };
   } catch (error) {
-    console.error("Projection source performance unavailable", error);
-    return {
-      season,
-      rows: [] as ProjectionPerformanceRow[],
-      moneylineRows: [] as MoneylinePerformanceRow[],
-      coverageWeek: null as number | null,
-      sources: [
-        ...ACTIVE_PROJECTION_SOURCES.map((source) => ({
-          id: source,
-          ...PROJECTION_SOURCE_INFO[source],
-          moneylineOnly: false,
-          coverageCount: 0,
-          recoveredCoverageCount: 0,
-          lastCapturedAt: null as string | null,
-          lastGradedAt: null as string | null,
-        })),
-        ...MONEYLINE_SOURCE_IDS.map((source) => ({
-          id: source,
-          ...MONEYLINE_SOURCE_INFO[source],
-          moneylineOnly: true,
-          coverageCount: 0,
-          recoveredCoverageCount: 0,
-          lastCapturedAt: null as string | null,
-          lastGradedAt: null as string | null,
-        })),
-      ],
-    };
+    console.error("Projection source performance unavailable",error);
+    throw new Error("Source performance could not be loaded");
   }
 }
