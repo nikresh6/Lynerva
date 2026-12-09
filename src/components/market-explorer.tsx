@@ -347,7 +347,7 @@ export function MarketExplorer({
 
   return (
     <>
-      <div className="filter-dock premium-panel sticky top-[58px] z-30 mb-3 rounded-2xl p-2.5 backdrop-blur-xl sm:top-14">
+      <div className="filter-dock hm-panel mb-4 !p-3">
         <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap">
           <label className="relative col-span-2 min-w-0 sm:col-span-1 sm:min-w-[220px] sm:flex-1">
             <Search
@@ -563,8 +563,8 @@ export function MarketExplorer({
       ) : null}
 
       {board.stale && board.snapshot && !loading ? (
-        <section className="rounded-xl border bg-surface p-4">
-          <h2 className="text-sm font-semibold">Saved research snapshot</h2>
+        <section className="hm-panel">
+          <h2 className="hm-h2">Saved research snapshot</h2>
           <p className="mt-1 text-xs text-muted">{board.snapshot.asOf ? "Captured " + new Date(board.snapshot.asOf).toLocaleString() + ". " : "No verified observation yet. "}The next scheduled collection runs independently. Saved observations are not current quotes.</p><Link href="/results" prefetch={false} className="mt-3 inline-block text-xs font-semibold text-accent">View verified historical results</Link>
           {visible.length ? <div className="mt-3 divide-y">{visible.map(m => <div key={m.platformMarketId + ":" + (m.recommendedSide ?? "")} className="grid grid-cols-[1fr_auto] gap-3 py-3 text-xs"><div><p className="font-medium">{m.canonical?.subject ?? m.marketTitle}</p><p className="text-muted">{m.marketTitle}</p></div><div className="text-right tabular-nums text-muted"><p>{m.executablePriceBps == null ? "Unavailable" : (m.executablePriceBps / 100).toFixed(1) + "¢ saved"}</p><p>{m.modelObservation?.capturedAt ? "Model " + relativeTime(m.modelObservation.capturedAt) : "Historical model"}</p></div></div>)}</div> : <p className="mt-3 text-xs text-muted">No saved upcoming observations for these filters.</p>}
         </section>

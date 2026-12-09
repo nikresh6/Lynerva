@@ -1,7 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { MarketDataProvider } from "@/components/market-data-provider";
-import { SiteHeader } from "@/components/site-header";
+import { AppShell } from "@/components/app-shell";
 import { PwaRegistration } from "@/components/pwa-registration";
 import "./globals.css";
 
@@ -46,15 +46,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         </Script>
         {!readOnlyPreview?<PwaRegistration />:null}
         <MarketDataProvider>
-          <SiteHeader readOnlyPreview={readOnlyPreview}/>
-          {readOnlyPreview?<div role="status" className="border-b bg-surface px-4 py-2 text-center text-xs text-muted">Read-only preview · copied public research snapshots. Private accounts and scheduled collection are disabled.</div>:null}
-          <main className="mx-auto w-full max-w-[1480px] px-3 pb-24 pt-5 sm:px-6 sm:pb-12 sm:pt-8 lg:px-8">
-            {children}
-          </main>
+          <AppShell preview={readOnlyPreview}>{children}</AppShell>
         </MarketDataProvider>
-        <footer className="mx-auto mb-20 max-w-[1480px] border-t px-4 py-6 text-xs text-muted sm:mb-0 sm:px-6 lg:px-8">
-          Huddlemark is a research tool, not a sportsbook. Probabilities are model estimates, not guarantees.
-        </footer>
+
       </body>
     </html>
   );

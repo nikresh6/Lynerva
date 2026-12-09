@@ -1,0 +1,8 @@
+import Link from "next/link";
+import {ArrowUpRight,ChevronRight} from "lucide-react";
+import type {ReactNode} from "react";
+export function ScreenHeading({kicker,title,description,action}:{kicker:string;title:string;description?:string;action?:ReactNode}){return <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="hm-kicker mb-2">{kicker}</p><h1 className="hm-title">{title}</h1>{description?<p className="hm-subtitle mt-2 max-w-2xl">{description}</p>:null}</div>{action}</header>;}
+export function SectionHeading({title,href,link}:{title:string;href?:string;link?:string}){return <div className="flex items-center justify-between gap-3"><h2 className="hm-h2">{title}</h2>{href?<Link href={href} prefetch={false} className="flex items-center gap-1 text-xs font-semibold text-accent">{link??"View all"}<ChevronRight size={15}/></Link>:null}</div>;}
+export function Jump({href,title,description,icon}:{href:string;title:string;description:string;icon:ReactNode}){return <Link href={href} prefetch={false} className="hm-row"><span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent-bg text-accent">{icon}</span><div className="min-w-0 flex-1"><p className="font-semibold">{title}</p><p className="mt-1 text-xs leading-5 text-muted">{description}</p></div><ArrowUpRight size={17} className="shrink-0 text-muted"/></Link>;}
+export const stamp=(s:string|null|undefined)=>s?new Intl.DateTimeFormat("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit",timeZone:"America/Chicago"}).format(new Date(s))+" CT":"Unavailable";
+export const cash=(n:number)=>new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",signDisplay:"exceptZero"}).format(n);

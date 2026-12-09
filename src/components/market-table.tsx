@@ -1,14 +1,13 @@
 "use client";
-import { ChevronDown, FlaskConical, Star, X } from "lucide-react";
+import { ChevronDown, Star, X } from "lucide-react";
 import { useMemo,useState } from "react";
 import type { MarketOpportunity } from "@/lib/markets/types";
 import { resultsPickKey } from "@/lib/model/results-pick-key";
-import { cn,formatPercent } from "@/lib/utils";
-import { PlatformMark } from "./platform-mark";
+import { formatPercent } from "@/lib/utils";
 import { SubjectVisual } from "./subject-visual";
 import { usePlayerVisuals } from "./player-visuals";
 import { BetLab } from "./lazy-bet-lab";
-import { displayMarketTitle, displayContext, displayPickSide, americanOdds, profitOn100, hitCount, hitRate, scoreTone, scoreLabel, edgeLabel, ScoreRing, ScoreMovementBadge, Metric } from "./market-card-ui";
+import { displayMarketTitle, displayContext, displayPickSide, profitOn100, hitRate, ScoreRing } from "./market-card-ui";
 export { BetLab } from "./lazy-bet-lab";
 export function MarketTable({
   markets,
@@ -80,118 +79,17 @@ export function MarketTable({
 
   return (
     <>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {visibleGroups.map(({ key, lines, best: market }, index) => {
-          const rate = hitRate(market);
-          const profit = profitOn100(market);
-          const alternates = lines.slice(1);
-
-          return (
-            <div
-              key={key}
-              className={cn(
-                "pick-card pick-card-enter relative flex h-full flex-col rounded-2xl border bg-surface text-left [content-visibility:auto] [contain-intrinsic-size:auto_290px]",
-                scoreTone(market.lynervaScore),
-              )}
-              style={{ animationDelay: `${Math.min(index, 10) * 35}ms` }}
-            >
-              <button
-                type="button"
-                onClick={() => setSelected(market)}
-                className="flex w-full flex-1 flex-col p-4 text-left sm:p-5"
-              >
-                <div className="flex items-start gap-4 sm:min-h-[116px]">
-                  <div className="relative">
-                    <SubjectVisual
-                      market={market}
-                      visual={visuals[market.canonical?.subject ?? ""]}
-                    />
-                    <span className="rank-badge absolute -left-1.5 -top-1.5 grid size-5 place-items-center rounded-full text-[9px] font-bold">{index + 1}</span>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <PlatformMark platform={market.platform} />
-                      <span className="opportunity-label rounded-full px-2 py-0.5 text-[9px] font-semibold">
-                        {scoreLabel(market.lynervaScore)}
-                      </span>
-                      {edgeLabel(market) ? (
-                        <span className="rounded-full bg-positive-bg px-2 py-0.5 text-[9px] font-semibold text-positive">
-                          {edgeLabel(market)}
-                        </span>
-                      ) : null}
-                      {market.isLive ? <span className="live-badge rounded-full bg-negative-bg px-1.5 py-0.5 text-[9px] font-bold uppercase text-negative">Live</span> : null}
-                      {!market.isLive &&
-                      market.model.components?.injuryRisk &&
-                      market.model.components.injuryRisk !== "low" ? (
-                        <span
-                          className={cn(
-                            "rounded-full px-1.5 py-0.5 text-[9px] font-bold uppercase",
-                            market.model.components.injuryRisk === "high" ||
-                            market.model.components.injuryRisk === "out"
-                              ? "bg-negative-bg text-negative"
-                              : "bg-warning-bg text-warning",
-                          )}
-                        >
-                          Injury risk
-                        </span>
-                      ) : null}
-                    </div>
-                    <div className="mt-2 line-clamp-2 text-[15px] font-semibold leading-6">
-                      {resultsStarKeys.has(resultsPickKey({
-                        platform: market.platform,
-                        platformMarketId: market.platformMarketId,
-                        platformOutcomeId: market.platformOutcomeId,
-                        side: market.recommendedSide,
-                      })) ? (
-                        <span
-                          className="mr-1.5 inline-flex align-middle text-amber-500"
-                          title="Currently projected for the Results page's frozen weekly 15-pick scorecard. Can change before kickoff."
-                          aria-label="Projected Results scorecard pick"
-                        >
-                          <Star className="size-4 fill-current" aria-hidden="true" />
-                        </span>
-                      ) : null}
-                      <span className="mr-1.5 text-positive">{displayPickSide(market)}</span>
-                      {displayMarketTitle(market)}
-                    </div>
-                    <div className="mt-1 text-[11px] text-faint">{displayContext(market)}</div>
-                  </div>
-                  <div className="flex shrink-0 flex-col items-center">
-                    <ScoreRing score={market.lynervaScore} />
-                    <ScoreMovementBadge market={market} compact />
-                  </div>
-                </div>
-
-                <div className="metric-strip mt-4 grid grid-cols-2 gap-x-5 gap-y-3 rounded-xl border border-transparent bg-background p-3.5 sm:grid-cols-4 sm:gap-3">
-                  <Metric label="Market" value={formatPercent(market.executablePriceBps)} />
-                  <Metric label="Model" value={formatPercent(market.recommendedProbabilityBps)} emphasis />
-                  <Metric label="Role-adjusted" value={rate === null ? "n/a" : `${rate}%`} />
-                  <Metric label="$100 profit" value={profit === null ? "—" : `$${profit.toFixed(0)}`} />
-                </div>
-
-                <div className="mt-auto flex items-center justify-between gap-3 pt-3.5 text-[10px] text-muted">
-                  <span>{americanOdds(market.executablePriceBps)} equivalent</span>
-                  <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
-                    <FlaskConical size={11} />
-                    Bet Lab
-                  </span>
-                </div>
-              </button>
-
-              {alternates.length ? (
-                <div className="border-t">
-                  <button
-                    type="button"
-                    onClick={() => setAlternateGroup({ key, lines: alternates })}
-                    className="flex w-full items-center justify-between px-4 py-3 text-xs font-medium text-muted transition-colors hover:bg-surface-raised hover:text-foreground"
-                  >
-                    <span>{alternates.length} alternate line{alternates.length === 1 ? "" : "s"}{alternates.some(alt => resultsStarKeys.has(resultsPickKey({ platform: alt.platform, platformMarketId: alt.platformMarketId, platformOutcomeId: alt.platformOutcomeId, side: alt.recommendedSide }))) ? <Star className="ml-1 inline size-3 fill-current text-amber-500" aria-label="Results pick among alternate lines" /> : null}</span>
-                    <ChevronDown size={14} />
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          );
+      <div className="hm-card-grid">
+        {visibleGroups.map(({key,lines,best:market},index)=>{
+          const alternates=lines.slice(1),starred=resultsStarKeys.has(resultsPickKey({platform:market.platform,platformMarketId:market.platformMarketId,platformOutcomeId:market.platformOutcomeId,side:market.recommendedSide}));
+          const prob=market.recommendedProbabilityBps,price=market.executablePriceBps,rate=hitRate(market),components=market.model.components;
+          const pct=(v:number|null)=>Math.max(0,Math.min(100,(v??0)/100));
+          return <article className="hm-forecast" key={key}><button type="button" onClick={()=>setSelected(market)} className="w-full p-4 sm:p-5 text-left">
+            <div className="flex items-center gap-3"><SubjectVisual market={market} visual={visuals[market.canonical?.subject??""]}/><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="hm-kicker">#{index+1} · {displayContext(market)}</span>{starred?<Star className="size-4 fill-current text-amber-500" aria-label="Results shortlist"/>:null}</div><h3 className="mt-1 text-base font-semibold leading-5">{displayMarketTitle(market)}</h3><p className="mt-1 text-xs text-muted">{displayPickSide(market)} · {market.platform}</p></div><div className="text-right shrink-0"><p className="hm-stat !text-xl">{market.lynervaScore??"N/A"}</p><p className="text-[10px] text-muted">Model score</p></div></div>
+            <div className="mt-5 space-y-3"><div><div className="flex justify-between text-xs mb-1.5"><span className="text-muted">Market probability</span><span className="font-semibold tabular">{formatPercent(price)}</span></div><div className="hm-metric-track"><span className="bg-muted/60" style={{width:pct(price)+"%"}}/></div></div><div><div className="flex justify-between text-xs mb-1.5"><span className="text-accent font-medium">Model estimate</span><span className="font-semibold tabular">{formatPercent(prob)}</span></div><div className="hm-metric-track"><span className="bg-accent" style={{width:pct(prob)+"%"}}/></div></div></div>
+            <div className="flex flex-wrap items-center gap-2 mt-4 text-xs"><span className="hm-tag">{components?.projectionSourceCount??0} projection sources</span>{rate!==null?<span className="hm-tag">{rate}% role-adjusted history</span>:null}{components?.injuryRisk&&components.injuryRisk!=="low"?<span className="hm-tag text-warning">Injury context</span>:null}</div>
+            <div className="mt-4 flex justify-between items-center border-t pt-3 text-xs"><span className="text-muted">{market.modelObservation?"Saved model observation":"Legacy observation"}</span><span className="font-semibold text-accent inline-flex items-center gap-1">View research <ChevronDown size={15} className="-rotate-90"/></span></div>
+          </button>{alternates.length?<button type="button" onClick={()=>setAlternateGroup({key,lines:alternates})} className="flex w-full min-h-11 items-center justify-between border-t px-4 py-3 text-xs text-muted"><span>{alternates.length} alternate lines {alternates.some(alt=>resultsStarKeys.has(resultsPickKey({platform:alt.platform,platformMarketId:alt.platformMarketId,platformOutcomeId:alt.platformOutcomeId,side:alt.recommendedSide})))?<Star className="inline size-3 fill-current text-amber-500" aria-label="Shortlisted alternate"/>:null}</span><ChevronDown size={15}/></button>:null}</article>;
         })}
       </div>
 

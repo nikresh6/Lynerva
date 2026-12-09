@@ -1,16 +1,21 @@
-import { MarketExplorer } from "@/components/market-explorer";
-import { PageHeading } from "@/components/page-heading";
-
-export default function MarketsPage() {
-  return (
-    <>
-      <PageHeading
-        title="Today’s NFL board, ranked."
-        description="Start with the strongest model-versus-market disagreements. Every card separates the market price from Huddlemark’s estimate and opens into a plain-English explanation."
-      />
-      <MarketExplorer
-        emptyMessage="No positive-edge NFL player props are available in the current snapshot."
-      />
-    </>
-  );
+import Link from "next/link";
+import {redirect} from "next/navigation";
+import {ArrowRight,Activity,CloudSun,Users,BarChart3,CalendarDays,ShieldCheck} from "lucide-react";
+import Image from "next/image";
+import {getBrief} from "@/lib/research/consumer-data";
+import {ScreenHeading,SectionHeading,Jump,stamp,cash} from "@/components/consumer-ui";
+const teamLogo=(t:string)=>"https://a.espncdn.com/i/teamlogos/nfl/500/"+(t==="WAS"?"wsh":t.toLowerCase())+".png";
+import {getNflTeam} from "@/lib/nfl/teams";
+export const dynamic="force-dynamic";
+export default async function Home({searchParams}:{searchParams:Promise<Record<string,string|string[]|undefined>>}){
+ const p=await searchParams;if(p.q||p.game||p.team){const query=new URLSearchParams();for(const k of ["q","game","team"]){const v=p[k];if(typeof v==="string")query.set(k,v);}redirect("/explore?"+query.toString());}
+ const b=await getBrief(),next=b?.games[0],last=b?.last;
+ const today=new Intl.DateTimeFormat("en-US",{weekday:"long",month:"long",day:"numeric",timeZone:"America/Chicago"}).format(new Date());
+ const fresh=b?.snapshot.status==="fresh";const status=!b?"Unavailable":fresh?"Updated":b.marketAt?"Saved snapshot":"Awaiting collection";
+ const nextDate=next?stamp(next.kickoff):"Schedule unavailable";
+ return <div className="space-y-7 sm:space-y-9"><ScreenHeading kicker={today} title="Your research desk" description="The NFL slate, model coverage and the record behind every forecast."/>
+ <section className="hm-hero"><div className="flex flex-wrap items-center gap-2"><span className="hm-kicker">Pregame briefing</span><span className="rounded-full border border-white/20 px-2.5 py-1 text-xs text-blue-100">{status}</span></div><h2 className="mt-4 text-[30px] sm:text-[40px] font-semibold tracking-[-.045em] leading-tight">{next?"Week "+(next.week??"ahead")+", in focus.":"Stay ahead of the slate."}</h2><p className="hm-subtitle mt-3 max-w-lg">{next?"Next kickoff: "+nextDate+".":"No verified upcoming schedule is available in the saved data."} {fresh?"A recent research snapshot is available.":"Research is collected independently. Older quotes are not current prices."}</p><div className="mt-6 flex flex-wrap gap-3"><Link href="/explore" prefetch={false} className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#142b52]">Explore research<ArrowRight size={17}/></Link><Link href="/intelligence" prefetch={false} className="inline-flex min-h-11 items-center rounded-xl border border-white/25 px-4 py-3 text-sm font-semibold text-white">Model status</Link></div></section>
+ <div className="grid gap-5 lg:grid-cols-[1.15fr_1fr]"><section className="hm-section"><SectionHeading title="Upcoming games" href="/live" link="Scoreboard"/><div className="hm-panel !py-2">{b?.games.length?b.games.slice(0,6).map(g=><Link href={"/explore?game="+encodeURIComponent([g.away,g.home].sort().join("-"))} prefetch={false} key={g.id} className="hm-row"><div className="flex shrink-0 items-center gap-1">{[g.away,g.home].map(t=><Image key={t} unoptimized loading="lazy" width={32} height={32} alt="" src={teamLogo(t)} className="size-8 object-contain"/>)}</div><div className="min-w-0 flex-1"><p className="font-semibold text-sm">{getNflTeam(g.away)?.name??g.away} at {getNflTeam(g.home)?.name??g.home}</p><p className="text-xs text-muted mt-1">{stamp(g.kickoff)}</p></div><ArrowRight size={16} className="text-muted shrink-0"/></Link>):<div className="py-7"><CalendarDays className="text-muted mb-2" size={22}/><p className="font-semibold">Schedule unavailable</p><p className="hm-subtitle mt-1">Check the saved schedule again later.</p></div>}</div><p className="text-xs text-muted">Schedule last saved {stamp(b?.scheduleAt)}.</p></section>
+ <section className="hm-section"><SectionHeading title="Latest settled scorecard" href="/results" link="Full results"/><div className="hm-panel"><p className="hm-kicker">{last?.label??"No published results"}</p><div className="mt-4 flex items-baseline justify-between gap-2"><div><p className="hm-stat !text-[42px]">{last?last.hits+" / "+last.misses:"Not available"}</p><p className="mt-1 text-xs text-muted">Hits / misses</p></div>{last?<span className="hm-tag">{last.settled} settled</span>:null}</div>{last?<><div className="mt-5 flex h-2 overflow-hidden rounded-full bg-surface-raised"><span className="bg-positive" style={{width:100*last.hits/Math.max(1,last.settled)+"%"}}/><span className="bg-negative" style={{width:100*last.misses/Math.max(1,last.settled)+"%"}}/></div><div className="mt-5 grid grid-cols-2 gap-4 border-t pt-4"><div><p className="hm-kicker">Gross hypothetical P/L</p><p className="hm-stat mt-1">{cash(last.profit)}</p></div><div><p className="hm-kicker">Gross ROI</p><p className="hm-stat mt-1">{(last.roi*100).toFixed(1)}%</p></div></div></>:null}<p className="mt-4 text-xs leading-5 text-muted">Saved weekly record, including losses. Fees and actual execution unverified.</p></div><div className="hm-panel"><div className="flex items-center gap-2"><ShieldCheck size={18} className="text-accent"/><p className="font-semibold">Data freshness</p></div><dl className="mt-4 space-y-3 text-xs"><div className="flex justify-between gap-3"><dt className="text-muted">Market observation</dt><dd>{stamp(b?.marketAt)}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Results publication</dt><dd>{stamp(b?.resultsAt)}</dd></div><div className="flex justify-between gap-3"><dt className="text-muted">Context report</dt><dd>{stamp(b?.researchAt)}</dd></div></dl></div></section></div>
+ <section className="hm-section"><SectionHeading title="Inside the model" href="/intelligence"/><div className="hm-panel !py-2"><Jump href="/intelligence" title="Weather and matchup context" description="See saved pregame coverage and missing evidence." icon={<CloudSun size={21}/>}/><Jump href="/intelligence" title="Injuries and changing workloads" description="Explore roster, depth chart and usage observations." icon={<Users size={21}/>}/><Jump href="/sources" title="Source performance" description="How projections are evaluated and weighted." icon={<BarChart3 size={21}/>}/><Jump href="/research" title="Research archive" description="Published reports and forecast audits." icon={<Activity size={21}/>}/></div></section></div>;
 }

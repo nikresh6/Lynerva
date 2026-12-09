@@ -14,7 +14,7 @@ export function BetLab({market,onClose}:{market:MarketOpportunity;onClose:()=>vo
     setDetail(null);setError(false);
     if(!modelAt){setError(true);return;}
     const params=new URLSearchParams({key,quoteAt,modelAt});
-    const timeout=window.setTimeout(()=>{if(!controller.signal.aborted){setError(true);controller.abort();}},12_000);
+    const timeout=window.setTimeout(()=>{if(!controller.signal.aborted){setError(true);controller.abort();}},5000);
     fetch("/api/markets/detail?"+params,{signal:controller.signal}).then(async r=>{
       if(!r.ok) throw Error("detail unavailable");
       const body=await r.json() as {market:MarketOpportunity};
