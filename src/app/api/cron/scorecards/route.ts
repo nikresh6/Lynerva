@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import {runResearchDigests} from "@/lib/notifications/digest-worker";
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { acquireJobLease } from "@/lib/background/job-lease";
@@ -55,5 +56,6 @@ export async function GET(request: Request) {
     try { await scheduledScorecards(); }
     catch { console.error("[scorecard-tick] failed"); }
   });
+  after(async()=>{try{await runResearchDigests();}catch{console.error("[research-digest] failed");}});
   return Response.json({ accepted: true, job: "scorecard-tick" }, { status: 202 });
 }

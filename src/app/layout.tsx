@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import Script from "next/script";
 import { MarketDataProvider } from "@/components/market-data-provider";
 import { SiteHeader } from "@/components/site-header";
+import { PwaRegistration } from "@/components/pwa-registration";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,10 +13,14 @@ export const metadata: Metadata = {
   description:
     "Research executable Kalshi NFL prediction-market prices with disciplined probability estimates.",
   applicationName: "Huddlemark",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {capable:true,statusBarStyle:"default",title:"Huddlemark"},
+  icons:{apple:[{url:"/pwa-icon/180",sizes:"180x180",type:"image/png"}]},
   robots: { index: true, follow: true },
 };
 
 export const viewport: Viewport = {
+  viewportFit: "cover",
   colorScheme: "light dark",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f4f6f8" },
@@ -38,6 +43,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <Script id="lynerva-theme" strategy="beforeInteractive">
           {themeScript}
         </Script>
+        <PwaRegistration />
         <MarketDataProvider>
           <SiteHeader />
           <main className="mx-auto w-full max-w-[1480px] px-3 pb-24 pt-5 sm:px-6 sm:pb-12 sm:pt-8 lg:px-8">

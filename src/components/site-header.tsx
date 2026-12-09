@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import Link from "next/link";
 import {
   Activity,
+  Bell,
   BarChart3,
   Database,
   Layers3,
@@ -91,6 +92,7 @@ export function SiteHeader() {
             >
               <Database className="size-4" />
             </Link>
+            <Link href="/app-settings" prefetch={false} aria-label="Install app and notifications" title="App and notifications" className="grid size-9 place-items-center rounded-lg text-muted hover:bg-surface"><Bell className="size-4" /></Link>
             <ThemeToggle />
             <AccountMenu />
           </div>

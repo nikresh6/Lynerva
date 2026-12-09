@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
   // sources, are served directly from Vercel after the Neon cutover.
   async headers() {
     return [
+      {source:"/huddlemark-sw.js",headers:[{key:"Cache-Control",value:"no-cache, no-store, must-revalidate"},{key:"Service-Worker-Allowed",value:"/"}]},
       {
         source: "/(.*)",
         headers: [

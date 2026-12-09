@@ -669,3 +669,10 @@ export const contextResearchAttempts=pgTable("context_research_attempts",{
 });
 
 export const researchAuditReports=pgTable("research_audit_reports",{id:text("id").primaryKey(),kind:text("kind").notNull(),generatedAt:timestamp("generated_at",{withTimezone:true,mode:"date"}).notNull(),payload:jsonb("payload").notNull()},t=>[index("research_audit_kind_time_idx").on(t.kind,t.generatedAt)]);
+
+export const researchPushDevices=pgTable("research_push_devices",{
+ id:text("id").primaryKey(),userId:text("user_id").notNull().references(()=>user.id,{onDelete:"cascade"}),
+ endpoint:text("endpoint").notNull(),p256dh:text("p256dh").notNull(),authSecret:text("auth_secret").notNull(),timezone:text("timezone").notNull(),
+ enabledAt:timestamp("enabled_at",{withTimezone:true,mode:"date"}).notNull().defaultNow(),
+ lastAttemptAt:timestamp("last_attempt_at",{withTimezone:true,mode:"date"}),lastEvent:text("last_event"),lastStatus:text("last_status"),
+},t=>[index("research_push_user_idx").on(t.userId)]);

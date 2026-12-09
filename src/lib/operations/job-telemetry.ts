@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/db";
 import { newJobScope, runInJobScope, metricMemory, telemetrySlot } from "./metrics";
 
-export type TelemetryJob = "collection-tick" | "market-refresh" | "matchup-refresh" | "prediction-persistence" | "nflverse-ingest" | "scorecard-lock" | "scorecard-publish" | "source-grading";
+export type TelemetryJob = "research-digest" | "collection-tick" | "market-refresh" | "matchup-refresh" | "prediction-persistence" | "nflverse-ingest" | "scorecard-lock" | "scorecard-publish" | "source-grading";
 let persistRetryAt = 0;
 
 export async function withJobTelemetry<T>(job: TelemetryJob, task: () => Promise<T>): Promise<T> {
