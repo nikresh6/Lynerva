@@ -9,6 +9,7 @@ import { SubjectVisual } from "./subject-visual";
 import { usePlayerVisuals } from "./player-visuals";
 import { BetLab } from "./lazy-bet-lab";
 import {ResearchReferenceButton} from "./research-reference-button";
+import {groupObservations} from "@/lib/markets/group-observations";
 import { displayMarketTitle, displayContext, displayPickSide, americanOdds, profitOn100, hitCount, hitRate, scoreTone, scoreLabel, edgeLabel, ScoreRing, ScoreMovementBadge, Metric } from "./market-card-ui";
 export { BetLab } from "./lazy-bet-lab";
 export function MarketTable({
@@ -16,49 +17,21 @@ export function MarketTable({
   emptyMessage = "No NFL markets match these filters.",
   resultsStarKeys = new Set<string>(),
   resultsOnly = false,
+  archived=false,
+  snapshotAt,
 }: {
   markets: MarketOpportunity[];
   emptyMessage?: string;
   resultsStarKeys?: ReadonlySet<string>;
   resultsOnly?: boolean;
+  archived?: boolean;
+  snapshotAt?: string;
 }) {
   const [selected, setSelected] = useState<MarketOpportunity | null>(null);
   const [alternateGroup, setAlternateGroup] = useState<{ key: string; lines: MarketOpportunity[] } | null>(null);
   
 
-  const groups = useMemo(() => {
-    const sorted = markets; // server order honors the selected sort
-    if (resultsOnly) {
-      // Every starred market is individually visible; don't group a Results
-      // selection as a hidden alternate or truncate it to top-30 score rank.
-      return sorted.map((market) => ({
-        key: resultsPickKey({
-          platform: market.platform,
-          platformMarketId: market.platformMarketId,
-          platformOutcomeId: market.platformOutcomeId,
-          side: market.recommendedSide,
-        }),
-        lines: [market],
-        best: market,
-      }));
-    }
-    const map = new Map<string, MarketOpportunity[]>();
-    for (const market of sorted) {
-      const canonical = market.canonical;
-      const key = canonical
-        ? [canonical.matchup, canonical.family, canonical.subject ?? "", canonical.statistic ?? "", market.recommendedSide ?? ""].join(":")
-        : `${market.platform}:${market.platformMarketId}`;
-      const group = map.get(key) ?? [];
-      group.push(market);
-      map.set(key, group);
-    }
-    const allGroups = [...map.entries()]
-      .map(([key, lines]) => ({ key, lines, best: lines[0]! }));
-
-    // The board is a pure score ranking. Stat-family differences belong in
-    // probability calibration, never in forced leaderboard slots.
-    return allGroups;
-  }, [markets, resultsOnly]);
+  const groups=useMemo(()=>groupObservations(markets,resultsOnly),[markets,resultsOnly]);
 
   const playerNames = useMemo(
     () =>
@@ -81,7 +54,7 @@ export function MarketTable({
 
   return (
     <>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid min-w-0 gap-3 md:grid-cols-2 xl:grid-cols-3" data-testid="forecast-grid">
         {visibleGroups.map(({ key, lines, best: market }, index) => {
           const rate = hitRate(market);
           const profit = profitOn100(market);
@@ -89,10 +62,10 @@ export function MarketTable({
 
           return (
             <div
-              key={key}
+              key={key} data-testid="forecast-card" data-group={key}
               className={cn(
                 "pick-card pick-card-enter relative flex h-full flex-col rounded-2xl border bg-surface text-left [content-visibility:auto] [contain-intrinsic-size:auto_290px]",
-                scoreTone(market.lynervaScore),
+                archived?"":scoreTone(market.lynervaScore),
               )}
               style={{ animationDelay: `${Math.min(index, 10) * 35}ms` }}
             >
@@ -113,9 +86,9 @@ export function MarketTable({
                     <div className="flex flex-wrap items-center gap-2">
                       <PlatformMark platform={market.platform} />
                       <span className="opportunity-label rounded-full px-2 py-0.5 text-[9px] font-semibold">
-                        Research score
+                        {archived?"Saved score":"Research score"}
                       </span>
-                      {edgeLabel(market) ? (
+                      {!archived&&edgeLabel(market) ? (
                         <span className="rounded-full bg-positive-bg px-2 py-0.5 text-[9px] font-semibold text-positive">
                           {edgeLabel(market)}
                         </span>
@@ -138,7 +111,7 @@ export function MarketTable({
                       ) : null}
                     </div>
                     <div className="mt-2 line-clamp-2 text-[15px] font-semibold leading-6">
-                      {resultsStarKeys.has(resultsPickKey({
+                      {!archived&&resultsStarKeys.has(resultsPickKey({
                         platform: market.platform,
                         platformMarketId: market.platformMarketId,
                         platformOutcomeId: market.platformOutcomeId,
@@ -159,19 +132,19 @@ export function MarketTable({
                   </div>
                   <div className="flex shrink-0 flex-col items-center">
                     <ScoreRing score={market.lynervaScore} />
-                    <ScoreMovementBadge market={market} compact />
+                    {!archived?<ScoreMovementBadge market={market} compact />:null}
                   </div>
                 </div>
 
                 <div className="metric-strip mt-4 grid grid-cols-2 gap-x-5 gap-y-3 rounded-xl border border-transparent bg-background p-3.5 sm:grid-cols-4 sm:gap-3">
-                  <Metric label="Market" value={formatPercent(market.executablePriceBps)} />
+                  <Metric label={archived?"Saved price":"Market"} value={formatPercent(market.executablePriceBps)} />
                   <Metric label="Model" value={formatPercent(market.recommendedProbabilityBps)} emphasis />
                   <Metric label="Role-adjusted" value={rate === null ? "n/a" : `${rate}%`} />
-                  <Metric label="$100 hypothetical payout" value={profit === null ? "—" : `$${profit.toFixed(0)}`} />
+                  <Metric label="Sources" value={String(market.model.components?.projectionSourceCount??"N/A")} />
                 </div>
 
                 <div className="mt-auto flex items-center justify-between gap-3 pt-3.5 text-[10px] text-muted">
-                  <span>{americanOdds(market.executablePriceBps)} equivalent</span>
+                  <span>{archived?"Historical observation":americanOdds(market.executablePriceBps)+" equivalent"}</span>
                   <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
                     <FlaskConical size={11} />
                     Details
@@ -179,7 +152,7 @@ export function MarketTable({
                 </div>
               </button>
 
-              <ResearchReferenceButton market={market}/>
+              {!archived?<ResearchReferenceButton market={market}/>:null}
               {alternates.length ? (
                 <div className="border-t">
                   <button
@@ -187,7 +160,7 @@ export function MarketTable({
                     onClick={() => setAlternateGroup({ key, lines: alternates })}
                     className="flex w-full items-center justify-between px-4 py-3 text-xs font-medium text-muted transition-colors hover:bg-surface-raised hover:text-foreground"
                   >
-                    <span>{alternates.length} alternate line{alternates.length === 1 ? "" : "s"}{alternates.some(alt => resultsStarKeys.has(resultsPickKey({ platform: alt.platform, platformMarketId: alt.platformMarketId, platformOutcomeId: alt.platformOutcomeId, side: alt.recommendedSide }))) ? <Star className="ml-1 inline size-3 fill-current text-amber-500" aria-label="Results pick among alternate lines" /> : null}</span>
+                    <span>{alternates.length} alternate line{alternates.length === 1 ? "" : "s"}{!archived&&alternates.some(alt => resultsStarKeys.has(resultsPickKey({ platform: alt.platform, platformMarketId: alt.platformMarketId, platformOutcomeId: alt.platformOutcomeId, side: alt.recommendedSide }))) ? <Star className="ml-1 inline size-3 fill-current text-amber-500" aria-label="Results pick among alternate lines" /> : null}</span>
                     <ChevronDown size={14} />
                   </button>
                 </div>
@@ -220,7 +193,7 @@ export function MarketTable({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-base font-semibold">
-                        {resultsStarKeys.has(resultsPickKey({ platform: alt.platform, platformMarketId: alt.platformMarketId, platformOutcomeId: alt.platformOutcomeId, side: alt.recommendedSide })) ? <Star className="mr-1.5 inline size-4 fill-current text-amber-500" aria-label="Projected Results pick" /> : null}
+                        {!archived&&resultsStarKeys.has(resultsPickKey({ platform: alt.platform, platformMarketId: alt.platformMarketId, platformOutcomeId: alt.platformOutcomeId, side: alt.recommendedSide })) ? <Star className="mr-1.5 inline size-4 fill-current text-amber-500" aria-label="Projected Results pick" /> : null}
                         <span className="mr-1.5 text-positive">{displayPickSide(alt)}</span>
                         {alt.canonical?.threshold ?? displayMarketTitle(alt)}
                       </div>
@@ -228,7 +201,7 @@ export function MarketTable({
                         {formatPercent(alt.executablePriceBps)} market · <span className="font-medium text-positive">{formatPercent(alt.recommendedProbabilityBps)} model</span>
                       </div>
                       <div className="mt-2 text-[11px] text-muted">
-                        $100 profit <span className="font-semibold tabular text-foreground">{altProfit === null ? "—" : `${altProfit.toFixed(0)}`}</span>
+                        {archived?"Saved observation":"Research estimate"}
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-col items-center gap-1">
@@ -243,7 +216,7 @@ export function MarketTable({
         </div>
       ) : null}
 
-      {selected ? <BetLab market={selected} onClose={() => setSelected(null)} /> : null}
+      {selected ? <BetLab market={selected} archived={archived} snapshotAt={snapshotAt} onClose={() => setSelected(null)} /> : null}
     </>
   );
 }

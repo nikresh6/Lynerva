@@ -565,7 +565,7 @@ export function MarketExplorer({
       {board.stale && board.snapshot && !loading ? (
         <section className="space-y-3">
           <div className="border-y py-3 flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold text-sm">Archived forecasts</p><p className="mt-1 text-xs text-muted">{board.snapshot.asOf?"Captured "+new Date(board.snapshot.asOf).toLocaleString()+". ":"No saved capture. "}Collection delayed. These are historical observations, not active market prices or ratings.</p></div><button type="button" className="hm-button" onClick={()=>void refresh()} disabled={refreshing}>Check saved data</button></div>
-          {visible.length?<div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{visible.map(m=><details key={m.platformMarketId+":"+(m.platformOutcomeId??"")+":"+(m.recommendedSide??"")} className="rounded-xl border bg-surface p-4"><summary className="flex cursor-pointer list-none items-center gap-3"><div className="min-w-0 flex-1"><p className="text-xs text-muted">{m.canonical?.matchup??"Matchup unknown"}</p><p className="mt-1 font-semibold text-sm">{m.marketTitle}</p><p className="mt-1 text-xs text-muted">Archived · {m.recommendedSide?.toUpperCase()??"Unknown side"}</p></div><div className="shrink-0 text-right"><p className="text-xl font-semibold tabular">{m.lynervaScore??"N/A"}</p><p className="text-[10px] text-muted">Saved score</p></div></summary><div className="mt-3 grid grid-cols-2 gap-3 border-t pt-3 text-xs"><div><p className="text-muted">Model estimate</p><p className="mt-1 font-semibold">{m.recommendedProbabilityBps==null?"N/A":(m.recommendedProbabilityBps/100).toFixed(1)+"%"}</p></div><div><p className="text-muted">Historical price</p><p className="mt-1 font-semibold">{m.executablePriceBps==null?"N/A":(m.executablePriceBps/100).toFixed(1)+"¢"}</p></div><div><p className="text-muted">Projection sources</p><p className="mt-1 font-semibold">{m.model.components?.projectionSourceCount??"Unavailable"}</p></div><div><p className="text-muted">Historical sample</p><p className="mt-1 font-semibold">{m.model.evidence.sampleSize??"Unavailable"}</p></div></div><p className="mt-3 text-xs text-muted">Archived observation only. Current price and rating unavailable.</p></details>)}</div>:<div className="py-5 text-sm text-muted">No archived observations match these filters. <Link href="/results" prefetch={false} className="text-accent font-semibold">View historical results</Link></div>}
+          <MarketTable markets={visible} archived snapshotAt={board.fetchedAt} emptyMessage="No saved observations match these filters."/>
         </section>
       ) : opportunities.length === 0 &&
       (loading || refreshing || Boolean(error)) ? (
@@ -580,6 +580,7 @@ export function MarketExplorer({
       ) : (
         <MarketTable
           markets={visible}
+          snapshotAt={board.fetchedAt}
           resultsStarKeys={resultsStarKeys}
           resultsOnly={resultsOnly}
           emptyMessage={

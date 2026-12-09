@@ -883,7 +883,7 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
   );
 }
 
-export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; onClose: () => void }) {
+export function BetLabDetail({ market, onClose,archived=false }: { market: MarketOpportunity; onClose: () => void;archived?:boolean }) {
   const title = displayMarketTitle(market);
   const subject = market.canonical?.subject ?? "";
   const visuals = usePlayerVisuals(subject ? [subject] : []);
@@ -952,7 +952,8 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
         </div>
 
         <div className="space-y-4 p-5 sm:p-7">
-          {market.scoreMovement && Math.abs(market.scoreMovement.delta) >= 2 ? (
+          {archived?<p className="rounded-lg border bg-background p-3 text-xs text-muted" role="status">Saved historical forecast. Current price and tracking actions unavailable.</p>:null}
+          {!archived&&market.scoreMovement && Math.abs(market.scoreMovement.delta) >= 2 ? (
             <section className="rounded-2xl border bg-background p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">What changed</h3>
@@ -990,7 +991,7 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
           <section className="rounded-2xl border bg-background p-4">
             <h3 className="text-sm font-semibold">At a glance</h3>
             <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-5">
-              <Metric label="Market chance" value={formatPercent(market.executablePriceBps)} />
+              <Metric label={archived?"Saved price":"Market chance"} value={formatPercent(market.executablePriceBps)} />
               <Metric label="Model chance" value={formatPercent(market.recommendedProbabilityBps)} emphasis />
               <Metric
                 label="Edge"
@@ -1001,13 +1002,13 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
               <Metric label="$100 profit" value={profit === null ? "—" : `${profit.toFixed(0)}`} />
             </div>
             <div className="mt-3 text-[10px] text-faint">
-              Current market equivalent: {americanOdds(market.executablePriceBps)}
+              {archived?"Historical":"Current"} market equivalent: {americanOdds(market.executablePriceBps)}
             </div>
           </section>
 
           <section className="overflow-hidden rounded-2xl border bg-background">
             <div className="border-b bg-[linear-gradient(135deg,var(--accent-bg),transparent_70%)] p-4">
-              <h3 className="text-sm font-semibold">Why Huddlemark likes it</h3>
+              <h3 className="text-sm font-semibold">Model versus market</h3>
               {edgeBps !== null ? (
                 <div className="mt-3 flex flex-wrap items-end gap-x-3 gap-y-1">
                   <span className="text-2xl font-bold tabular text-positive">
@@ -1022,7 +1023,7 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
             <div className="space-y-2 p-4 text-xs leading-5 text-muted">
               <p>
                 <strong className="text-foreground">Market chance</strong> is the
-                probability implied by the current price:{" "}
+                probability implied by the {archived?"saved":"observed"} price:{" "}
                 <strong className="text-foreground">{formatPercent(market.executablePriceBps)}</strong>.
                 Huddlemark estimates this side at{" "}
                 <strong className="text-foreground">{formatPercent(market.recommendedProbabilityBps)}</strong>.
@@ -1049,7 +1050,7 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
               ) : null}
               {profit !== null ? (
                 <p>
-                  At the current price, risking $100 would profit about{" "}
+                  At the {archived?"saved":"observed"} price, the hypothetical $100 profit would be about{" "}
                   <strong className="text-foreground">${profit.toFixed(0)}</strong>{" "}
                   if it wins. That payout is considered together with hit chance,
                   not treated as upside by itself.
@@ -1073,12 +1074,12 @@ export function BetLabDetail({ market, onClose }: { market: MarketOpportunity; o
           </section>
 
           <ResearchReferenceButton market={market}/>
-          <div className="flex flex-wrap gap-2">
+          {!archived?<div className="flex flex-wrap gap-2">
             <button type="button" onClick={track} className="primary-action rounded-lg px-4 py-2.5 text-xs font-semibold">Open tracker draft</button>
             <a href={market.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold">
               Open on {titleCase(market.platform)} <ExternalLink size={12} />
             </a>
-          </div>
+          </div>:null}
 
           <p className="text-[10px] leading-4 text-faint">
             Pick Score ranks opportunities; it is not the chance that the bet wins. Weather loads separately so it does not slow the main board.

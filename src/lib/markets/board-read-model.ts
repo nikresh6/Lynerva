@@ -4,7 +4,7 @@ import { filterAndSortMarkets, parseMarketFilters } from "./filters";
 import { isPricedOpportunity } from "./eligibility";
 import {isInspectableOpportunity} from "./archive-policy";
 import { marketMatchesSearchIntent, parseMarketSearchQuery } from "./search";
-import { resultsPickKey } from "@/lib/model/results-pick-key";
+import {observationGroupKey,observationKey,groupObservations} from "./group-observations";
 
 export const BOARD_CACHE_ID = "global:board:v1";
 export function compactBoardRow(row: MarketOpportunity): MarketOpportunity {
@@ -30,14 +30,8 @@ export function compactBoardPayload(payload: MarketsPayload): MarketsPayload {
   return { ...payload, opportunities: payload.opportunities.map(compactBoardRow),
     providers: payload.providers.map(p => ({ ...p, markets: [] })) };
 }
-export function groupKey(m: MarketOpportunity) {
-  const c = m.canonical;
-  return c ? [c.matchup,c.family,c.subject,c.statistic ?? "",m.recommendedSide ?? ""].join(":") :
-    [m.platform,m.platformMarketId,m.platformOutcomeId ?? "yes",m.recommendedSide ?? ""].join(":");
-}
-export function starKey(m: MarketOpportunity) {
-  return resultsPickKey({ platform:m.platform, platformMarketId:m.platformMarketId, platformOutcomeId:m.platformOutcomeId, side:m.recommendedSide });
-}
+export const groupKey=observationGroupKey;
+export const starKey=observationKey;
 function matchup(value: string) {
   return value.toUpperCase().split(/[^A-Z]+/).filter(Boolean)
     .map(t => t==="WSH"?"WAS":t==="JAC"?"JAX":t==="LA"?"LAR":t).sort().join("-");
@@ -60,15 +54,9 @@ export function selectBoard(rows: MarketOpportunity[], params: URLSearchParams, 
   const filtered = scoped.filter(m=> (stale?isInspectableOpportunity(m):isPricedOpportunity(m)) &&
     (starred ? stars.has(starKey(m)) : stale || browse || (m.edgeBps ?? 0)>0) &&
     (!intent.normalized || marketMatchesSearchIntent(m,intent,roster)));
-  const groups = new Map<string,MarketOpportunity[]>();
-  for (const row of filterAndSortMarkets(filtered,{...f,query:""})) {
-    const key = starred ? starKey(row) : groupKey(row);
-    const group = groups.get(key) ?? [];
-    group.push(row); groups.set(key,group);
-  }
-  const limit = Math.min(300,Math.max(12,Math.floor(Number(params.get("limit"))||12)));
-  return { opportunities:[...groups.values()].slice(0,limit).flat(), totalGroups:groups.size,
-    displayedCount:Math.min(limit,groups.size), ratedCount:scoped.length };
+  const groups=groupObservations(filterAndSortMarkets(filtered,{...f,query:""}),starred);
+  const limit=Math.min(300,Math.max(12,Math.floor(Number(params.get("limit"))||12)));
+  return {opportunities:groups.slice(0,limit).flatMap(g=>g.lines),totalGroups:groups.length,displayedCount:Math.min(limit,groups.length),ratedCount:scoped.length};
 }
 export function normalizedBoardQuery(params: URLSearchParams) {
   const allowed = ["board","live","game","limit","q","platform","status","type","side","sort","results","stars","roster","priceMin","priceMax","modelMin","edgeMin","liquidityMin","hitRateMin"];
