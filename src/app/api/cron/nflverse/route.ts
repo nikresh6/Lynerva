@@ -8,6 +8,7 @@ async function handle(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (process.env.HUDDLEMARK_EXTERNAL_WORKER === "true") return Response.json({ ok: true, skipped: "External worker active" });
 
   const url = new URL(request.url);
   const defaultSeason = currentNflSeason();

@@ -296,8 +296,8 @@ export function MarketDataProvider({
   // than the old 20-retry cap. Retry with bounded backoff until a genuine
   // market payload arrives, without spawning overlapping polling loops.
   const scheduleRetry = () => {
-    if (retryTimer.current !== null) return;
-    const delayMs = Math.min(120_000, 15_000 * 2 ** Math.min(3, retryAttempts.current));
+    if (retryTimer.current !== null || retryAttempts.current >= 4) return;
+    const delayMs = Math.min(300_000, 60_000 * 2 ** retryAttempts.current);
     retryAttempts.current += 1;
     retryTimer.current = window.setTimeout(() => {
       retryTimer.current = null;
@@ -399,7 +399,7 @@ export function MarketDataProvider({
       return;
     }
 
-    const intervalMs = 180_000;
+    const intervalMs = 300_000;
     const elapsed = Date.now() - lastSuccessfulRefreshAt.current;
 
     // Paint the last verified snapshot immediately so navigation never shows
@@ -490,8 +490,10 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
+    let failures = 0;
+    let nextAttempt = 0;
     const load = async () => {
-      if (disposed || requestRef.current) return;
+      if (disposed || requestRef.current || document.visibilityState !== "visible" || Date.now() < nextAttempt) return;
       const controller = new AbortController();
       requestRef.current = controller;
       setPending(true);
@@ -501,6 +503,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
         const response = await fetch("/api/markets?board=1&" + key, { signal: controller.signal,
           headers: etag && boardCache.has(key) ? { "If-None-Match": etag } : {} });
         if (response.status === 304 && boardCache.has(key)) {
+          failures = 0;
           if (!disposed) { setSnapshot({ key, data: boardCache.get(key)! }); setFailure(null); }
           return;
         }
@@ -508,6 +511,7 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
         const next = await response.json() as BoardPayload;
         if (!next.providers.length && !next.opportunities.length) throw new Error("Market feed is warming. Retrying.");
         if (disposed) return;
+        failures = 0;
         const nextEtag = response.headers.get("etag");
         if (nextEtag) boardEtags.set(key, nextEtag); else boardEtags.delete(key);
         setSnapshot(() => {
@@ -523,7 +527,11 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
         });
         setFailure(null);
       } catch {
-        if (!disposed) setFailure({ key, message: "Market refresh delayed. Retrying automatically." });
+        if (!disposed) {
+          failures += 1;
+          nextAttempt = Date.now() + Math.min(600_000, 60_000 * 2 ** Math.min(failures - 1, 4));
+          setFailure({ key, message: "Market refresh delayed. Retrying automatically." });
+        }
       } finally {
         window.clearTimeout(timeout);
         if (requestRef.current === controller) requestRef.current = null;
@@ -533,8 +541,11 @@ export function useBoardMarkets(query: string, live = false, enabled = true) {
     void load();
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void load();
-    }, live ? 30_000 : 120_000);
+    }, live ? 60_000 : 300_000);
+    const onVisible = () => { if (document.visibilityState === "visible" && !boardCache.has(key)) void load(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
+      document.removeEventListener("visibilitychange", onVisible);
       disposed = true;
       requestRef.current?.abort();
       requestRef.current = null;
@@ -600,10 +611,10 @@ export function useResultsStars(enabled = true) {
       try {
         const snapshot = await fetchVerifiedStars();
         if (!disposed) { update(); setUnavailable(snapshot.stale); }
-        nextAttempt = Date.now() + 60_000;
+        nextAttempt = Date.now() + 120_000;
       } catch {
         if (!disposed) { update(); setUnavailable(true); }
-        nextAttempt = Date.now() + 30_000;
+        nextAttempt = Date.now() + 120_000;
       } finally { loading = false; }
     };
     const initialTimer=window.setTimeout(()=>void load(),1600);

@@ -2,10 +2,9 @@ import { after } from "next/server";
 import { and, gte, lte, eq } from "drizzle-orm";
 import { getDb } from "@/db";
 import { nflGames } from "@/db/schema";
-import type { MarketsPayload } from "@/lib/markets/service";
+import { marketWindow, persistPregameSnapshot } from "@/lib/markets/worker-helpers";
 import { createHash } from "node:crypto";
 import { acquireJobLease } from "@/lib/background/job-lease";
-import { persistMarkets } from "@/lib/markets/persist";
 import { getMarketOpportunities, getFreshMarketOpportunities, getMarketSnapshotSummary } from "@/lib/markets/service";
 import { currentNflSeason, refreshNflHistoryIfDue } from "@/lib/nfl/nflverse";
 import { isPricedOpportunity } from "@/lib/markets/eligibility";
@@ -40,7 +39,10 @@ const maxAgeForDetail=10*60_000;
 
 function cachedResponse(request: Request, page: {body: string; etag: string}, stale: boolean, live: boolean) {
   // Public board data contains no account or tracker records. Cache only healthy snapshots.
-  const headers = { "Cache-Control": stale ? "private, no-store" : live ? "public, max-age=10, s-maxage=15" : "public, max-age=20, s-maxage=45", ETag: page.etag, "Content-Type": "application/json" };
+  const params = new URL(request.url).searchParams;
+  // Never share responses with personalized query inputs or credentials.
+  const shareable = !request.headers.has("authorization") && !params.has("stars") && !params.has("roster") && !params.has("results");
+  const headers = { "Cache-Control": !shareable ? "private, no-store" : stale ? "public, max-age=0, s-maxage=60" : live ? "public, max-age=15, s-maxage=60" : "public, max-age=30, s-maxage=120", ETag: page.etag, "Content-Type": "application/json" };
   return request.headers.get("if-none-match") === page.etag
     ? new Response(null, { status: 304, headers })
     : new Response(page.body, { headers });
@@ -155,39 +157,6 @@ function readList(value: string | null): string[] {
 // Share the same bounded prediction selection for a newly published feed
 // and for a previously published snapshot. A 15-minute heartbeat otherwise
 // only sees stale snapshots, so its prediction persistence branch never runs.
-async function persistPregameSnapshot(snapshot: MarketsPayload) {
-  const pregame = snapshot.opportunities.filter(market => !market.isLive &&
-    market.canonical && market.model.probabilityBps !== null && market.executablePriceBps !== null);
-  const sorted = pregame.toSorted((a,b) => (b.lynervaScore ?? -1) - (a.lynervaScore ?? -1));
-  // Reserve coverage for every upcoming game rather than letting Sunday drown out TNF.
-  const counts = new Map<string, number>();
-  const keep = sorted.filter(market => {
-    const key = market.canonical?.matchup ?? "";
-    if (market.canonical?.family === "moneyline") return true;
-    const count = counts.get(key) ?? 0;
-    if (count >= 10) return false;
-    counts.set(key, count + 1);
-    return true;
-  }).slice(0, 160);
-  await persistMarkets({ ...snapshot, opportunities: keep }, { snapshotOnly: true });
-}
-type MarketWindow = "idle" | "early" | "near-or-live";
-let scheduledWindow: { checkedAt: number; window: MarketWindow } | null = null;
-async function marketWindow(): Promise<MarketWindow> {
-  const now = Date.now();
-  if (scheduledWindow && now - scheduledWindow.checkedAt < 120_000) return scheduledWindow.window;
-  const rows = await getDb().select({ kickoffAt: nflGames.kickoffAt }).from(nflGames)
-    .where(and(eq(nflGames.seasonType, "REG"),
-      gte(nflGames.kickoffAt, new Date(now - 5 * 60 * 60_000)),
-      lte(nflGames.kickoffAt, new Date(now + 12 * 60 * 60_000)))).limit(32);
-  // Preserve the faster cadence whenever a game could be live or is close
-  // to kickoff. Otherwise two 15-minute heartbeats share one market build.
-  const window: MarketWindow = !rows.length ? "idle" :
-    rows.some(row => row.kickoffAt.getTime() <= now + 2 * 60 * 60_000) ? "near-or-live" : "early";
-  scheduledWindow = { checkedAt: now, window };
-  return window;
-}
-
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const board = params.get("board") === "1";
@@ -198,6 +167,8 @@ export async function GET(request: Request) {
   const secret=process.env.CRON_SECRET;
   const worker=!preview&&!!secret&&request.headers.get("authorization")===`Bearer ${secret}`;
   if(params.has("job")&&!worker)return Response.json({error:"Unauthorized"},{status:401});
+  const externalWorker = process.env.HUDDLEMARK_EXTERNAL_WORKER === "true";
+  if (externalWorker && params.has("job")) return Response.json({accepted:false, skipped:"External worker active"},{headers:{"Cache-Control":"no-store"}});
   if(params.get("job")==="scorecards"){
     after(async()=>{try{await refreshWeeklyScorecards();}catch{console.error("[scorecard-heartbeat] failed");}});
     return Response.json({accepted:true,job:"scorecards"},{status:202,headers:{"Cache-Control":"no-store"}});
@@ -221,14 +192,14 @@ export async function GET(request: Request) {
   // round trip or loading the entire compressed market feed.
   const queryKey = JSON.stringify([...params.entries()].sort(([a],[b]) => a.localeCompare(b)));
   const early = board ? recentPages.get(queryKey) : undefined;
-  if (early && Date.now() - early.at < (live ? 15_000 : 45_000)) return cachedResponse(request, early.page, false, live);
+  if (early && Date.now() - early.at < (live ? 30_000 : 90_000)) return cachedResponse(request, early.page, false, live);
   const summary = maintenanceRead ? await getMarketSnapshotSummary(maxAgeMs) : null;
   const payload = maintenanceRead ? null : await getMarketOpportunities(maxAgeMs,board);
   if(payload&&!board&&payload.stale) return Response.json({opportunities:[],providers:[],ratedCount:0,displayedCount:0,fetchedAt:payload.fetchedAt,stale:true},{headers:{"Cache-Control":"no-store"}});
   const ageMs = Date.now() - Date.parse(summary?.fetchedAt ?? payload!.fetchedAt);
   const stale = summary?.stale ?? Boolean(payload?.stale);
   const ratedCount = summary?.ratedCount ?? payload!.opportunities.length;
-  if (worker && maintenanceRead && (stale || !ratedCount) &&
+  if (!externalWorker && worker && maintenanceRead && (stale || !ratedCount) &&
       Date.now() - lastMaintenanceQueuedAt > 60_000) {
     lastMaintenanceQueuedAt = Date.now();
     // Next after() keeps the invocation alive after sending the quick response.
@@ -269,7 +240,7 @@ export async function GET(request: Request) {
   }
   // Persist the actual recent pregame snapshot separately from the read response.
   // The public warmer replaced the old scheduler but was not recording predictions.
-  if (worker && maintenanceRead && !stale && ratedCount && Date.now() - lastPredictionQueuedAt > 60_000) {
+  if (!externalWorker && worker && maintenanceRead && !stale && ratedCount && Date.now() - lastPredictionQueuedAt > 60_000) {
     lastPredictionQueuedAt = Date.now();
     after(async () => {
       const lease = await acquireJobLease("market-predictions", 600);
@@ -292,7 +263,7 @@ export async function GET(request: Request) {
   // expand every alternate line, score both sides or serialize the full board.
   if (summary) {
     // Existing external heartbeat also drives the small, leased scorecard job.
-    if (worker && Date.now() - lastScorecardQueuedAt >= 60_000) {
+    if (!externalWorker && worker && Date.now() - lastScorecardQueuedAt >= 60_000) {
       lastScorecardQueuedAt = Date.now();
       after(async () => { try { await refreshWeeklyScorecards(); } catch (error) { console.error("[scorecard-heartbeat] failed", error); } });
     }

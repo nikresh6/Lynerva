@@ -10,6 +10,7 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
+  if (process.env.HUDDLEMARK_EXTERNAL_WORKER === "true") return Response.json({ ok: true, skipped: "External worker active" });
   const lease = await acquireJobLease("source-grading", 600);
   if (!lease) return Response.json({ ok: true, skipped: "already running or recently graded" });
   try {

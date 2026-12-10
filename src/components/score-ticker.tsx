@@ -27,9 +27,9 @@ let sharedAt = 0;
 let sharedRequest: Promise<LiveNflGame[]> | null = null;
 
 function scoreboardInterval(games: LiveNflGame[]) {
-  if (games.some(game => game.state === "in")) return 15_000;
-  if (games.some(game => game.state === "pre" && Math.abs(Date.parse(game.startsAt) - Date.now()) < 5 * 60_000)) return 30_000;
-  return 120_000;
+  if (games.some(game => game.state === "in")) return 30_000;
+  if (games.some(game => game.state === "pre" && Math.abs(Date.parse(game.startsAt) - Date.now()) < 5 * 60_000)) return 60_000;
+  return 300_000;
 }
 
 function readScoreboard() {
@@ -57,13 +57,13 @@ export function useTickerGames(initialDelay=0) {
       if (cancelled || pending || document.visibilityState !== "visible") return;
       window.clearTimeout(timer);
       pending = true;
-      let delay = 120_000;
+      let delay = 300_000;
       try {
         const next = await readScoreboard();
         delay = scoreboardInterval(next);
         if (!cancelled) setGames(next);
       } catch {
-        delay = 60_000;
+        delay = 120_000;
       } finally {
         pending = false;
         if (!cancelled && document.visibilityState === "visible") timer = window.setTimeout(refresh, delay);

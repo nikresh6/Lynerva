@@ -11,6 +11,7 @@ function authorized(request: Request) {
 
 export async function GET(request: Request) {
   if (!authorized(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (process.env.HUDDLEMARK_EXTERNAL_WORKER === "true") return Response.json({ ok: true, skipped: "External worker active" });
   const payload = await getFreshMarketOpportunities();
   if (payload.stale || !payload.opportunities.length) {
     return Response.json({ ok: false, skipped: true, reason: "No new market snapshot" });

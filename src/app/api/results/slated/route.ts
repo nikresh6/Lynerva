@@ -70,7 +70,7 @@ async function readShortlist() {
 export async function GET() {
   if(process.env.HUDDLEMARK_READ_ONLY_PREVIEW==="true")return Response.json({week:null,expectedPicks:15,starred:[],stale:true,generatedAt:new Date().toISOString()},{headers:{"Cache-Control":"no-store"}});
   try {
-    if (!cached || Date.now() - cached.at >= 30_000) {
+    if (!cached || Date.now() - cached.at >= 60_000) {
       if (!pending) pending = readShortlist().then(body => {
         cached = { at: Date.now(), body };
         return body;
@@ -78,7 +78,7 @@ export async function GET() {
       await pending;
     }
     const body = cached!.body;
-    return Response.json({ ...body, starred: body.starred.filter(pick => pick.lockAt && Date.parse(pick.lockAt) > Date.now()) }, { headers: { "Cache-Control": "public, max-age=10, s-maxage=15" } });
+    return Response.json({ ...body, starred: body.starred.filter(pick => pick.lockAt && Date.parse(pick.lockAt) > Date.now()) }, { headers: { "Cache-Control": "public, max-age=15, s-maxage=30" } });
   } catch (error) {
     console.error("Results shortlist unavailable", error);
     return Response.json(
