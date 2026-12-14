@@ -31,27 +31,26 @@ export function usePlayerVisuals(names: string[]) {
     if (!missing.length) return;
 
     const controller = new AbortController();
-    const params = new URLSearchParams({ names: missing.join("|") });
-
-    fetch(`/api/player-visuals?${params.toString()}`, {
-      signal: controller.signal,
-    })
-      .then((response) => (response.ok ? response.json() : Promise.reject()))
-      .then(
-        (payload: {
-          players: Record<string, PlayerVisualData | null>;
-        }) => {
-          for (const name of missing) {
-            cache.set(name, payload.players[name] ?? null);
-          }
-          setVersion((current) => current + 1);
-        },
-      )
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        for (const name of missing) cache.set(name, null);
-        setVersion((current) => current + 1);
-      });
+    // The API accepts at most 60 names per request. Never cache the overflow as missing.
+    const load = async () => {
+      for(let offset=0;offset<missing.length;offset+=60){
+        if(controller.signal.aborted)return;
+        const batch=missing.slice(offset,offset+60);
+        try {
+          const params=new URLSearchParams({names:batch.join("|")});
+          const response=await fetch("/api/player-visuals?"+params.toString(),{signal:controller.signal});
+          if(!response.ok)continue;
+          const payload=await response.json() as {players:Record<string,PlayerVisualData|null>};
+          if(controller.signal.aborted)return;
+          for(const name of batch)cache.set(name,payload.players[name]??null);
+          setVersion(current=>current+1);
+        }catch{
+          if(controller.signal.aborted)return;
+          // Leave failed requests uncached so later navigation can retry.
+        }
+      }
+    };
+    void load();
 
     return () => controller.abort();
   }, [stableNames]);

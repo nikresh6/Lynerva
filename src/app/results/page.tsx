@@ -1,3 +1,5 @@
+import { ResultsFullPreview } from "@/components/picks-visual-preview";
+import "../picks-home.css";
 import type { Metadata } from "next";
 import { after } from "next/server";
 import { ResultsDashboard } from "@/components/results-dashboard";
@@ -15,6 +17,7 @@ export const metadata: Metadata = {
 export const dynamic = "force-dynamic";
 
 export default async function ResultsPage() {
+  if (process.env.NODE_ENV === "development" && process.env.HUDDLEMARK_VISUAL_PREVIEW === "1") return <ResultsFullPreview />;
   after(async () => {
     try {
       await refreshWeeklyScorecards();
