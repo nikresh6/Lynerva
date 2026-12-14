@@ -208,10 +208,12 @@ function LoadingTable() {
 export function MarketExplorer({
   forceStatus,
   emptyMessage,
+  pregameOnly = false,
 }: {
   forceStatus?: "live" | "pregame";
   emptyMessage?: string;
   topOnly?: boolean;
+  pregameOnly?: boolean;
 }) {
   const searchParams = useSearchParams();
   const initialGame = normalizeGameKey(searchParams.get("game"));
@@ -224,7 +226,7 @@ export function MarketExplorer({
   const [filters, setFilters] = useState<MarketFilters>({
     ...DEFAULT_FILTERS,
     query: initialQuery,
-    status: forceStatus ?? "all",
+    status: pregameOnly ? "pregame" : forceStatus ?? "all",
   });
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [resultsOnly, setResultsOnly] = useState(false);
@@ -303,7 +305,7 @@ export function MarketExplorer({
 
   const boardQuery = useMemo(() => {
     const params = new URLSearchParams({
-      q: urlGame ? "" : deferredQuery, platform: filters.platform, status: forceStatus ?? filters.status,
+      q: urlGame ? "" : deferredQuery, platform: filters.platform, status: pregameOnly ? "pregame" : forceStatus ?? filters.status,
       type: filters.family, side: filters.side, sort: filters.sort,
       ...(forceStatus === "live" ? { live: "1" } : {}),
       ...(activeGame ? { game: activeGame } : {}),
@@ -315,7 +317,7 @@ export function MarketExplorer({
       liquidityMin: filters.minLiquidityCents, hitRateMin: filters.minHitRateBps };
     for (const [key, value] of Object.entries(values)) if (value !== null) params.set(key, String(value / 100));
     return params.toString();
-  }, [activeGame, activeRosterNames, deferredQuery, filters, forceStatus, resultsOnly, resultsStarKeys, urlGame]);
+  }, [activeGame, activeRosterNames, deferredQuery, filters, forceStatus, pregameOnly, resultsOnly, resultsStarKeys, urlGame]);
   const board = useBoardMarkets(boardQuery, forceStatus === "live", !activeRosterLoading);
   const { opportunities, loading, refreshing, error, refresh } = board;
   const visible = opportunities;
@@ -359,7 +361,7 @@ export function MarketExplorer({
             />
           </label>
 
-          {!forceStatus ? (
+          {!forceStatus && !pregameOnly ? (
             <Select
               value={filters.status}
               onChange={(value) =>
@@ -503,7 +505,7 @@ export function MarketExplorer({
               onClick={() =>
                 setFilters({
                   ...DEFAULT_FILTERS,
-                  status: forceStatus ?? "all",
+                  status: pregameOnly ? "pregame" : forceStatus ?? "all",
                 })
               }
               className="ml-auto inline-flex items-center gap-1 text-[11px] text-muted hover:text-foreground sm:col-span-4"
@@ -538,7 +540,7 @@ export function MarketExplorer({
             type="button"
             onClick={() => {
               setResultsOnly((current) => !current);
-              setFilters({ ...DEFAULT_FILTERS, status: "all" });
+              setFilters({ ...DEFAULT_FILTERS, status: pregameOnly ? "pregame" : "all" });
               setUrlGame(null);
               setAdvancedOpen(false);
               window.history.replaceState({}, "", window.location.pathname);
@@ -571,6 +573,7 @@ export function MarketExplorer({
       ) : (
         <MarketTable
           markets={visible}
+          compact={pregameOnly}
           resultsStarKeys={resultsStarKeys}
           resultsOnly={resultsOnly}
           emptyMessage={
