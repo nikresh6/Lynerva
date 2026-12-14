@@ -1,61 +1,60 @@
-/* Homepage-only presentation. Existing markets, scores, filters and images are unchanged. */
-.hm-picks {
-  --hm-board-accent: #315e24;
-  --hm-board-outline: #d8ded5;
-  --hm-board-panel: #fff;
-  --hm-board-inset: #f2f5f0;
+/* Compact pregame board. Page-scoped visual tokens. */
+.hm-picks { --hm-board-accent:#4e861e; --hm-board-outline:#d7d2c7; --hm-board-panel:#fff; --hm-board-inset:#f7f4ec; }
+.dark .hm-picks { --hm-board-accent:#b8f34a; --hm-board-outline:#30342d; --hm-board-panel:#171915; --hm-board-inset:#20231d; }
+.hm-picks-intro { margin-bottom:16px; }
+.hm-picks-intro h1 { font-size:clamp(29px,3vw,38px); letter-spacing:-.045em; line-height:1.12; font-weight:750; }
+.hm-picks-intro p { color:var(--muted); margin-top:4px; }
+.hm-picks-kicker { color:var(--hm-board-accent); font-size:10px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
+.hm-picks .filter-dock { background:var(--hm-board-panel); border-color:var(--hm-board-outline); border-radius:12px; box-shadow:none; }
+.hm-picks .filter-dock input,.hm-picks .filter-dock select,.hm-picks .filter-dock button { min-height:44px; }
+.hm-picks .hm-board-empty { padding:24px 16px; }
+.hm-research-layout { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; gap:20px; }
+.hm-feed,.hm-rail-section { min-width:0; border:1px solid var(--hm-board-outline); background:var(--hm-board-panel); border-radius:14px; }
+.hm-feed-heading { display:flex; justify-content:space-between; align-items:center; padding:14px 16px; gap:8px; }
+.hm-feed-heading h2,.hm-rail-section h2 { font-size:17px; font-weight:720; letter-spacing:-.02em; }
+.hm-feed-heading > span,.hm-rail-section > p { color:var(--muted); font-size:11px; }
+.hm-feed-labels,.hm-slim-main { display:grid; grid-template-columns:minmax(0,1fr) 66px 78px 54px 14px; gap:12px; align-items:center; }
+.hm-feed-labels { padding:8px 16px; border-block:1px solid var(--hm-board-outline); color:var(--muted); font-size:10px; text-transform:uppercase; letter-spacing:.05em; }
+.hm-feed-labels > span:not(:first-child) { text-align:center; }
+.hm-slim-row + .hm-slim-row { border-top:1px solid var(--hm-board-outline); }
+.hm-slim-main { width:100%; min-height:88px; padding:12px 16px; text-align:left; transition:background-color 140ms ease; }
+.hm-slim-main:hover,.hm-context-row:hover { background:var(--hm-board-inset); }
+.hm-slim-main:focus-visible,.hm-context-row:focus-visible { outline:2px solid var(--hm-board-accent); outline-offset:-2px; }
+.hm-slim-player { display:flex; align-items:center; gap:12px; min-width:0; }
+.hm-slim-portrait { flex:none; }
+.hm-slim-name { font-weight:720; font-size:15px; line-height:1.25; overflow-wrap:anywhere; }
+.hm-slim-match { font-size:11px; color:var(--muted); margin-top:3px; }
+.hm-slim-prop { font-size:12px; font-weight:600; margin-top:4px; line-height:1.3; }
+.hm-slim-number,.hm-slim-grade { display:flex; flex-direction:column; align-items:center; gap:3px; min-width:0; font-variant-numeric:tabular-nums; }
+.hm-slim-number > span,.hm-slim-grade > span { font-size:10px; color:var(--muted); }
+.hm-slim-number strong { font-size:16px; font-weight:720; white-space:nowrap; }
+.hm-slim-number small { font-size:10px; white-space:nowrap; }
+.hm-edge-positive { color:var(--hm-board-accent); }
+.hm-slim-grade .score-ring { box-shadow:none; }
+.hm-slim-grade .score-ring .text-lg { font-size:15px; }
+.hm-slim-open { color:var(--muted); font-size:23px; text-align:center; }
+.hm-slim-alternates { display:flex; align-items:center; gap:4px; padding:0 16px 8px 92px; min-height:44px; font-size:11px; color:var(--muted); }
+.hm-research-rail { display:grid; gap:12px; min-width:0; }
+.hm-rail-section { padding:16px; }
+.hm-rail-eyebrow { text-transform:uppercase; letter-spacing:.1em; color:var(--hm-board-accent); font-size:10px; font-weight:700; margin-bottom:5px; }
+.hm-rail-section > p { margin:5px 0 12px; line-height:1.5; }
+.hm-rail-match { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 0; border-top:1px solid var(--hm-board-outline); font-size:12px; }
+.hm-rail-match span { color:var(--muted); white-space:nowrap; font-size:11px; }
+.hm-context-row { display:flex; flex-direction:column; align-items:flex-start; gap:4px; width:100%; text-align:left; padding:10px 4px; border-top:1px solid var(--hm-board-outline); font-size:12px; }
+.hm-context-row span { color:var(--muted); font-size:11px; line-height:1.5; overflow-wrap:anywhere; }
+@media (min-width:1100px) { .hm-research-layout { grid-template-columns:minmax(0,1fr) 300px; } }
+@media (max-width:600px) {
+  .hm-feed-labels { display:none; }
+  .hm-slim-main { grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,1fr)) 48px; gap:8px; padding:12px; }
+  .hm-slim-player { grid-column:1 / -2; grid-row:1; gap:10px; }
+  .hm-slim-grade { grid-column:4; grid-row:1; }
+  .hm-slim-number { grid-row:2; align-items:flex-start; }
+  .hm-slim-number:nth-child(2) { grid-column:1 / 3; }
+  .hm-slim-number:nth-child(3) { grid-column:3; }
+  .hm-slim-open { grid-row:2; grid-column:4; }
+  .hm-slim-portrait > div { width:52px; height:52px; }
+  .hm-slim-name { font-size:14px; }
+  .hm-slim-alternates { padding-left:12px; }
 }
-.dark .hm-picks {
-  --hm-board-accent: #c4ed83;
-  --hm-board-outline: #343a32;
-  --hm-board-panel: #151915;
-  --hm-board-inset: #0f130f;
-}
-.hm-picks-intro { margin-bottom: 24px; }
-.hm-picks-intro h1 { font-size: clamp(32px, 4vw, 46px); line-height: 1.06; letter-spacing: -.055em; font-weight: 750; }
-.hm-picks-intro p { color: var(--muted); }
-.hm-picks-kicker { color: var(--hm-board-accent); font-size: 11px; font-weight: 750; letter-spacing: .15em; text-transform: uppercase; }
-.hm-picks .filter-dock { border-color: var(--hm-board-outline); background: var(--hm-board-panel); border-radius: 14px; box-shadow: none; }
-.hm-picks .filter-dock input, .hm-picks .filter-dock select, .hm-picks .filter-dock button { min-height: 44px; }
-.hm-picks .feed-pill { box-shadow: none; font-size: 11px; }
-.hm-picks .hm-board-grid { grid-template-columns: minmax(0,1fr); gap: 14px; }
-.hm-picks .pick-card {
-  border-radius: 18px;
-  background: var(--hm-board-panel);
-  border-color: var(--hm-board-outline);
-  box-shadow: 0 2px 12px rgb(0 0 0 / 5%);
-}
-.hm-picks .pick-card-good { border-color: color-mix(in srgb, var(--positive) 40%, var(--hm-board-outline)); }
-.hm-picks .hm-pick-content { padding: 18px; }
-.hm-picks .hm-pick-identity { min-height: 0; gap: 14px; align-items: flex-start; }
-.hm-picks .hm-pick-portrait { width: 64px; height: 64px; }
-.hm-picks .hm-pick-title { display: block; font-size: 18px; font-weight: 700; letter-spacing: -.025em; line-height: 1.35; overflow-wrap: anywhere; }
-.hm-picks .hm-pick-matchup { color: var(--muted); font-size: 12px; margin-top: 6px; }
-.hm-picks .hm-pick-grade { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; font-weight: 600; }
-.hm-picks .hm-pick-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); border: 1px solid var(--hm-board-outline); background: var(--hm-board-inset); padding: 14px; gap: 16px; }
-.hm-picks .hm-pick-metrics > div > div:first-child { color: var(--muted); font-size: 10px; letter-spacing: .035em; }
-.hm-picks .hm-pick-metrics > div > div:last-child { font-size: 19px; font-weight: 750; letter-spacing: -.025em; }
-.hm-picks .hm-pick-footer { font-size: 12px; }
-.hm-picks .hm-pick-lab { color: var(--hm-board-accent); font-weight: 700; }
-.hm-picks .hm-board-empty { padding: 32px 18px; }
-.hm-picks .pick-card > div:last-child > button { min-height: 44px; }
-@media (min-width: 768px) {
-  .hm-picks .hm-board-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-@media (min-width: 1100px) {
-  .hm-picks .hm-pick-metrics { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
-}
-@media (min-width: 1536px) {
-  .hm-picks .hm-board-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
-}
-@media (max-width: 420px) {
-  .hm-picks .hm-pick-content { padding: 14px; }
-  .hm-picks .hm-pick-identity { gap: 10px; }
-  .hm-picks .hm-pick-portrait { width: 52px; height: 52px; }
-  .hm-picks .hm-pick-title { font-size: 16px; }
-  .hm-picks .hm-pick-metrics { gap: 12px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .hm-picks .pick-card, .hm-picks .score-ring, .hm-picks .pick-card::before { animation: none; transition: none; }
-  .hm-picks .pick-card:hover { transform: none; }
-}
+@media (max-width:320px) { .hm-slim-main { gap:6px; padding:9px; } .hm-slim-portrait > div { width:38px; height:38px; } .hm-slim-number strong { font-size:14px; } }
+@media (prefers-reduced-motion:reduce) { .hm-slim-main,.hm-context-row { transition:none; } }
