@@ -1190,7 +1190,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
               <p className="mt-1 text-xs text-muted">{displayContext(market)}</p>
             </div>
             <div className="flex shrink-0 flex-col items-center">
-              <span className="text-2xl font-semibold tabular">{market.lynervaScore ?? "N/A"}</span><span className="text-xs text-muted">Grade</span>
+              <ScoreRing score={market.lynervaScore} size={52}/><span className="mt-1 text-xs text-muted">Grade</span>
               <ScoreMovementBadge market={market} compact />
             </div>
             <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-md text-muted hover:bg-background" aria-label="Close"><X size={17} /></button>
