@@ -948,11 +948,11 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
         : `${signedPercentFromBps(contextAdjustment)} to this bet`;
 
   return (
-    <section className="rounded-2xl border bg-background p-4">
+    <section className="border-b py-4">
       <h3 className="text-sm font-semibold">How Huddlemark got here</h3>
 
       <div className="mt-4 space-y-3">
-        <div className="rounded-xl border bg-surface p-3.5">
+        <div className="border-t py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="text-xs font-semibold">Outside projections</div>
             <div className="rounded-full border bg-background px-2 py-0.5 text-[8px] font-medium text-muted">
@@ -1030,9 +1030,9 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
         </div>
 
         {modelProjection !== null && projectionStdDev !== null ? (
-          <div className="rounded-xl border border-accent/20 bg-accent-bg/25 p-3.5">
+          <div className="border-t py-3.5">
             <div className="text-xs font-semibold">Huddlemark distribution</div>
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="mt-3 flex flex-wrap gap-5">
               <div>
                 <p className="text-[8px] uppercase tracking-[0.08em] text-faint">Mean</p>
                 <p className="mt-1 text-sm font-semibold tabular">{modelProjection.toFixed(1)}</p>
@@ -1062,7 +1062,7 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
           </div>
         ) : null}
 
-        <div className="rounded-xl border bg-surface p-3.5">
+        <div className="border-t py-3.5">
           <div className="flex items-center justify-between gap-3">
             <div className="text-xs font-semibold">2026 role-aware history</div>
             {components?.roleShift && components.roleShift !== "stable" ? (
@@ -1094,7 +1094,7 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
           ) : null}
         </div>
 
-        <div className="rounded-xl border bg-surface p-3.5">
+        <div className="border-t py-3.5">
           <div className="text-xs font-semibold">Game conditions</div>
           <div className="mt-1.5 text-[15px] font-semibold">{contextText}</div>
           <p className="mt-1 text-[11px] leading-5 text-muted">
@@ -1114,6 +1114,23 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
       </div>
     </section>
   );
+}
+
+function ProjectionCurve({market,preview}:{market:MarketOpportunity;preview:boolean}){
+  const c=market.model.components;
+  const values=(market.model.evidence.recentValues??[]).filter(Number.isFinite);
+  const avg=values.length?values.reduce((n,v)=>n+v,0)/values.length:null;
+  const spread=avg!==null&&values.length>1?Math.sqrt(values.reduce((n,v)=>n+(v-avg)**2,0)/(values.length-1)):null;
+  const mean=c?.modelProjection??c?.consensusProjection??(preview?avg:null);
+  const sd=c?.projectionStdDev??(preview?spread:null);
+  const line=market.canonical?.threshold??null;
+  if(mean===null||sd===null||sd<=0||line===null||!Number.isFinite(mean)||!Number.isFinite(sd)||!Number.isFinite(line))return <section className="border-b py-4"><h3 className="text-base font-semibold">Projected outcomes</h3><p className="mt-2 text-sm text-muted">A projection and its uncertainty are needed to draw a distribution.</p></section>;
+  const lo=Math.min(mean-3.5*sd,line-.15*sd),hi=Math.max(mean+3.5*sd,line+.15*sd);
+  const x=(v:number)=>24+352*(v-lo)/(hi-lo);
+  const y=(v:number)=>132-110*Math.exp(-.5*((v-mean)/sd)**2);
+  const points=Array.from({length:101},(_,k)=>lo+(hi-lo)*k/100);
+  const d=points.map((v,k)=>(k?"L":"M")+x(v)+" "+y(v)).join(" ");
+  return <section className="border-b py-5"><h3 className="text-base font-semibold">Projected outcomes</h3><p className="mt-1 text-sm text-muted">{preview&&!c?.modelProjection?"Illustrative normal approximation to sample game history. Not the model forecast.":"Normal approximation using the recorded projection and game-to-game variation."}</p><svg viewBox="0 0 400 158" className="mt-4 w-full text-accent" role="img" aria-label={"Distribution centered on "+mean.toFixed(1)+", market line "+line}><path d={d} stroke="currentColor" fill="none" strokeWidth="2.5"/><line x1="24" x2="376" y1="132" y2="132" stroke="currentColor" opacity=".3"/><line x1={x(line)} x2={x(line)} y1="15" y2="132" stroke="currentColor" strokeDasharray="4 4"/><line x1={x(mean)} x2={x(mean)} y1="22" y2="132" stroke="currentColor" opacity=".4"/><text x={x(line)} y="12" textAnchor="middle" fill="currentColor" fontSize="10">Line {line}</text><text x={x(mean)} y="150" textAnchor="middle" fill="currentColor" fontSize="10">{mean.toFixed(1)}</text></svg><p className="mt-2 text-sm">Center: <b>{mean.toFixed(1)}</b> · market line: <b>{line}</b> · typical variation: {sd.toFixed(1)}. Actual outcomes can differ.</p></section>;
 }
 
 export function BetLab({ market, onClose, visualPreview = false }: { market: MarketOpportunity; onClose: () => void; visualPreview?: boolean }) {
@@ -1177,7 +1194,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
               <p className="mt-1 text-xs text-muted">{displayContext(market)}</p>
             </div>
             <div className="flex shrink-0 flex-col items-center">
-              <ScoreRing score={market.lynervaScore} size={64} />
+              <span className="text-2xl font-semibold tabular">{market.lynervaScore ?? "N/A"}</span><span className="text-xs text-muted">Grade</span>
               <ScoreMovementBadge market={market} compact />
             </div>
             <button type="button" onClick={onClose} className="grid size-8 place-items-center rounded-md text-muted hover:bg-background" aria-label="Close"><X size={17} /></button>
@@ -1187,7 +1204,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
         <div className="space-y-4 p-5 sm:p-7">
           {visualPreview ? <p className="rounded-xl border border-warning/30 bg-warning-bg p-3 text-xs text-warning">Illustrative values only. Tracking and market links are disabled in the visual preview.</p> : null}
           {market.scoreMovement && Math.abs(market.scoreMovement.delta) >= 2 ? (
-            <section className="rounded-2xl border bg-background p-4">
+            <section className="border-b py-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold">What changed</h3>
                 <ScoreMovementBadge market={market} />
@@ -1221,9 +1238,9 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
           {!visualPreview && market.isLive ? <LiveCheckpoint market={market} /> : null}
           <InjuryRiskCard market={market} />
 
-          <section className="rounded-2xl border bg-background p-4">
+          <section className="border-b py-5">
             <h3 className="text-sm font-semibold">At a glance</h3>
-            <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-5">
+            <div className="mt-4 flex flex-wrap gap-x-6 gap-y-4">
               <Metric label="Market chance" value={formatPercent(market.executablePriceBps)} />
               <Metric label="Model chance" value={formatPercent(market.recommendedProbabilityBps)} emphasis />
               <Metric
@@ -1231,7 +1248,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
                 value={edgeBps === null ? "—" : `${edgeBps >= 0 ? "+" : ""}${(edgeBps / 100).toFixed(1)}pp`}
                 emphasis
               />
-              <Metric label="Role-adjusted" value={hitRate(market) === null ? "n/a" : `${hitRate(market)}%`} />
+              <Metric label="Historical hit rate" value={hitRate(market) === null ? "n/a" : `${hitRate(market)}%`} />
               <Metric label="$100 profit" value={profit === null ? "—" : `${profit.toFixed(0)}`} />
             </div>
             <div className="mt-3 text-[10px] text-faint">
@@ -1239,8 +1256,8 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
             </div>
           </section>
 
-          <section className="overflow-hidden rounded-2xl border bg-background">
-            <div className="border-b bg-[linear-gradient(135deg,var(--accent-bg),transparent_70%)] p-4">
+          <section className="border-b py-4">
+            <div className="pb-3">
               <h3 className="text-sm font-semibold">Why Huddlemark likes it</h3>
               {edgeBps !== null ? (
                 <div className="mt-3 flex flex-wrap items-end gap-x-3 gap-y-1">
@@ -1253,7 +1270,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
                 </div>
               ) : null}
             </div>
-            <div className="space-y-2 p-4 text-xs leading-5 text-muted">
+            <div className="space-y-2 text-sm leading-6 text-muted">
               <p>
                 <strong className="text-foreground">Market chance</strong> is the
                 probability implied by the current price:{" "}
@@ -1292,12 +1309,13 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
             </div>
           </section>
 
+          <ProjectionCurve market={market} preview={visualPreview} />
           <BetContextInsights market={market} sample={visualPreview} />
           <ModelInputs market={market} />
           <PastPerformance market={market} />
           {!visualPreview ? <WeatherCard key={market.platformMarketId} market={market} /> : null}
 
-          <section className="rounded-2xl border bg-background p-4">
+          <section className="border-b py-5">
             <h3 className="text-sm font-semibold">Bet details</h3>
             <div className="mt-3 grid grid-cols-2 gap-4 text-xs">
               <div><div className="text-faint">Platform</div><div className="mt-1 font-medium capitalize">{market.platform}</div></div>
@@ -1425,7 +1443,7 @@ export function MarketTable({
                     </div>
                     <div className="hm-slim-number"><span>Price</span><strong>{market.executablePriceBps === null ? "N/A" : market.platform === "kalshi" ? `${(market.executablePriceBps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}¢` : formatPercent(market.executablePriceBps)}</strong></div>
                     <div className="hm-slim-number"><span>Model</span><strong>{formatPercent(market.recommendedProbabilityBps)}</strong>{edge !== null ? <small className={edge > 0 ? "hm-edge-positive" : edge < 0 ? "text-negative" : "text-muted"}>{edge > 0 ? "+" : ""}{edge.toFixed(1)}pp</small> : null}</div>
-                    <div className="hm-slim-grade"><ScoreRing score={market.lynervaScore} size={44} /><span>Grade</span></div>
+                    <div className="hm-slim-grade"><strong className="text-lg font-semibold tabular">{market.lynervaScore ?? "N/A"}</strong><span>Grade</span></div>
                     <span className="hm-slim-open" aria-hidden="true">›</span>
                   </button>
                   {lines.length > 1 ? <button type="button" className="hm-slim-alternates" onClick={() => setAlternateGroup({ key, lines: lines.slice(1) })}>{lines.length - 1} alternate {lines.length === 2 ? "line" : "lines"} <ChevronDown size={12} /></button> : null}
