@@ -13,6 +13,7 @@ const specimens = [
   { name: "Saquon Barkley", matchup: "PHI-DAL", family: "rushing_yards", label: "Rushing yards", line: 89.5, price: 54, probability: 62, grade: 78, values: [105, 77, 121, 99, 86] },
   { name: "Lamar Jackson", matchup: "BAL-CIN", family: "rushing_yards", label: "Rushing yards", line: 39.5, price: 46, probability: 53, grade: 74, values: [44, 35, 63, 42, 51] },
   { name: "Justin Jefferson", matchup: "MIN-DET", family: "receiving_yards", label: "Receiving yards", line: 79.5, price: 53, probability: 58, grade: 68, values: [88, 61, 115, 76, 96] },
+  { name: "Trey McBride", matchup: "ARI-SF", family: "receptions", label: "Receptions", line: 5.5, price: 50, probability: 56, grade: 72, values: [8, 7, 5, 4, 6] },
 ] as const;
 
 const sampleMarkets: MarketOpportunity[] = specimens.map((s, i) => {
@@ -30,7 +31,11 @@ const sampleMarkets: MarketOpportunity[] = specimens.map((s, i) => {
       regulationOnly: null, parseConfidence: "high" },
     model: { probabilityBps: s.probability * 100, reliabilityBps: 0, version: "visual-fixture",
       evidence: { last5Hits: hits, last10Hits: hits, seasonHits: hits, seasonGames: 5,
-        sampleSize: 5, recentValues: [...s.values] }, factors: ["Illustrative data only"] },
+        sampleSize: 5, recentValues: [...s.values], recentGames:s.values.map((value,j)=>({
+        season:2026,week:12-j,value,team:s.matchup.split("-")[0],
+        opponent:j===0||j===3?s.matchup.split("-")[1]:["CHI","NYG","MIA","DEN","NYJ"][j],
+        ...(s.family==="passing_yards"?{passingAttempts:[38,35,37,29,31][j]}:s.family==="rushing_yards"?{rushingAttempts:[21,19,22,15,16][j]}:{targets:[10,9,11,7,8][j],...(s.family==="receptions"?{receptions:value}:{receptions:[7,6,8,4,5][j]})})
+      })) }, factors: ["Illustrative data only"] },
     recommendedSide: "yes", recommendedProbabilityBps: s.probability * 100,
     executablePriceBps: s.price * 100, edgeBps: (s.probability - s.price) * 100,
     expectedRoi: null, riskReturn: (100 - s.price) / s.price,
@@ -62,7 +67,7 @@ const settled = [
 const gradeBands = [
   { label: "90+", min: 90, max: 100 },
   { label: "80-89", min: 80, max: 89 },
-  { label: "Below 80", min: 0, max: 79 },
+  { label: "70-79", min: 70, max: 79 },
 ];
 
 const sourceExamples = [

@@ -41,17 +41,28 @@ export function BetContextInsights({ market, sample = false }: { market: MarketO
     const threshold = canonical?.threshold;
     insights.push({title:"Recent production",icon:ChartNoAxesCombined,summary:subject+" averaged "+fmt(mean)+" "+stat+" across "+history.length+" recorded games.",detail:sample?"Illustrative game values, not actual NFL statistics.":"Descriptive history, not a forecast or an estimate of a causal effect.",values:valid(threshold)&&threshold>=0&&mean>=0?[{label:"Game average",value:mean},{label:"Market line",value:threshold}]:undefined});
   }
-  const usageKey = family.startsWith("passing_") ? "passingAttempts" : family.startsWith("rushing_") ? "rushingAttempts" : family.startsWith("receiving_") || family==="receptions" || family==="longest_reception" ? "targets" : null;
-  if(usageKey) {
-    const recent=usable(currentSeasonGames.slice(0,3).map(g=>g[usageKey]));
-    const previous=usable(currentSeasonGames.slice(3,8).map(g=>g[usageKey]));
+  const passing = family.startsWith("passing_");
+  const rushing = family.startsWith("rushing_");
+  const receiving = family.startsWith("receiving_") || family==="receptions" || family==="longest_reception";
+  const multi = family==="touchdowns" || family==="fantasy_points";
+  const workload = [
+    { key:"passingAttempts", label:"Pass attempts", relevant:passing||multi },
+    { key:"rushingAttempts", label:"Carries", relevant:rushing||multi },
+    { key:"targets", label:"Targets", relevant:receiving||multi },
+    { key:"receptions", label:"Receptions", relevant:receiving||multi },
+  ] as const;
+  const relevantWorkload = workload.filter(w=>w.relevant);
+  for (const {key,label} of relevantWorkload) {
+    const recent=usable(currentSeasonGames.slice(0,3).map(g=>g[key]));
+    const previous=usable(currentSeasonGames.slice(3,8).map(g=>g[key]));
     if(recent.length>=2&&previous.length>=2){
       const a=average(recent), b=average(previous);
-      const metric=usageKey==="targets"?"targets":usageKey==="passingAttempts"?"pass attempts":"carries";
-      insights.push({title:"Workload trend",icon:Activity,summary:"Averaged "+fmt(a)+" "+metric+" in the recent "+recent.length+" recorded games versus "+fmt(b)+" in the previous "+previous.length+".",detail:"Observed usage, not a guarantee of future workload.",values:[{label:"Recent",value:a},{label:"Previous",value:b}]});
+      insights.push({title:label+" trend",icon:Activity,summary:"Averaged "+fmt(a)+" "+label.toLowerCase()+" across "+recent.length+" recent games versus "+fmt(b)+" in "+previous.length+" previous games.",detail:sample?"Fictional usage data for the interface preview.":"Observed usage; role changes and game script can alter future workload.",values:[{label:"Recent",value:a},{label:"Previous",value:b}]});
     }
   }
-  if(!insights.some(i=>i.title==="Workload trend") && valid(components?.roleRecentOpportunity) && valid(components?.rolePriorOpportunity)){
+  const workloadAvailable=insights.some(i=>i.title.endsWith(" trend"));
+  const contextNeeds = passing ? ["Pass protection and pressure", "Receiver and tight end availability", "Opposing pass defense"] : rushing ? ["Backfield rotation and competition", "Run blocking and offensive line", "Opposing run defense and game script"] : receiving ? ["Quarterback and passing distribution", "Receiver and tight end competition", "Coverage and opposing pass defense"] : multi ? ["Personnel and role changes", "Red-zone opportunities and game script", "Opposing defense"] : ["Personnel and lineup changes", "Opponent tendencies"];
+  if(!workloadAvailable && valid(components?.roleRecentOpportunity) && valid(components?.rolePriorOpportunity)){
     insights.push({title:"Role and opportunity",icon:Activity,summary:"The model records recent opportunity at "+fmt(components.roleRecentOpportunity)+" versus "+fmt(components.rolePriorOpportunity)+" previously.",detail:"Model opportunity measure; units depend on the underlying statistic.",values:[{label:"Recent",value:components.roleRecentOpportunity},{label:"Prior",value:components.rolePriorOpportunity}]});
   }
   const matchup=canonical?.matchup?.split("-") ?? [];
@@ -60,12 +71,12 @@ export function BetContextInsights({ market, sample = false }: { market: MarketO
   const opponentGames=opponent?currentSeasonGames.filter(g=>g.opponent===opponent):[];
   if(opponentGames.length>=2&&history.length>=2){
     const a=average(opponentGames.map(g=>g.value)), b=average(history);
-    insights.push({title:"Opponent history",icon:Shield,summary:subject+" averaged "+fmt(a)+" "+stat+" in "+opponentGames.length+" recorded games against "+opponent+".",detail:"Small player-specific comparison, not a defensive ranking or causal adjustment.",values:[{label:"vs "+opponent,value:a},{label:"Recent form",value:b}]});
+    insights.push({title:"Opponent history",icon:Shield,summary:subject+" averaged "+fmt(a)+" "+stat+" in "+opponentGames.length+" recorded games against "+opponent+".",detail:sample?"Illustrative opponent comparison only.":"Small player-specific comparison, not a defensive ranking or causal adjustment.",values:[{label:"vs "+opponent,value:a},{label:"Recent form",value:b}]});
   }
   const injury=components?.injuryStatus;
   const personnel=components?.teammateContextNotes?.filter(Boolean) ?? [];
-  if(injury) insights.unshift({title:"Player availability",icon:HeartPulse,summary:injury+(components?.injuryDetail?" · "+components.injuryDetail:""),detail:components?.injurySources?.length?"Model sources: "+components.injurySources.join(", "):"Recorded model status; not a confirmed game-day lineup."});
-  if(personnel.length) insights.unshift({title:"Personnel and teammate changes",icon:Users,summary:personnel[0],detail:personnel.slice(1,3).join(" · ") || "Existing model context; observed relationships do not establish causation."});
+  if(injury) insights.unshift({title:"Player availability",icon:HeartPulse,summary:injury+(components?.injuryDetail?" · "+components.injuryDetail:""),detail:sample?"Fictional availability scenario only.":components?.injurySources?.length?"Model sources: "+components.injurySources.join(", "):"Recorded model status; not a confirmed game-day lineup."});
+  if(personnel.length) insights.unshift({title:"Personnel and teammate changes",icon:Users,summary:personnel[0],detail:sample?"Fictional personnel scenario only.":personnel.slice(1,3).join(" · ") || "Existing model context; observed relationships do not establish causation."});
   const modelContext = components?.contextAdjustmentBps;
   const showAdjustment = !sample && valid(modelContext);
   return <section className="rounded-2xl border bg-background p-4" aria-label="Context engine">
@@ -81,7 +92,8 @@ export function BetContextInsights({ market, sample = false }: { market: MarketO
       <div className="rounded-xl border bg-surface p-3.5"><h4 className="text-xs font-semibold">Coverage</h4><div className="mt-2 space-y-2 text-[11px] text-muted">
         {!injury&&<p className="flex items-center gap-2"><HeartPulse size={13}/> Player availability not verified</p>}
         {!personnel.length&&<p className="flex items-center gap-2"><Users size={13}/> Teammate availability not verified</p>}
-        <p className="flex items-center gap-2"><Users size={13}/> Direct quarterback-to-receiver comparison unavailable</p>
+        {contextNeeds.map(label=><p key={label} className="flex items-center gap-2"><Users size={13}/> {label}: dedicated evidence not connected</p>)}
+        {!workloadAvailable&&relevantWorkload.length>0&&<p className="flex items-center gap-2"><Activity size={13}/> Insufficient comparable workload history</p>}
         {opponentGames.length<2&&<p className="flex items-center gap-2"><Shield size={13}/> Insufficient comparable opponent history</p>}
         <p className="flex items-center gap-2"><CalendarDays size={13}/> Rest and travel evidence unavailable</p>
         <p className="flex items-center gap-2"><Wind size={13}/> {sample?"Kickoff forecast unavailable in sample mode":"See the separate game-day weather report below"}</p>
