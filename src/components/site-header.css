@@ -1,0 +1,35 @@
+/* Shared app shell: independent score strip, single navigation row. */
+.hm-site-header .hm-header-row { display:flex; align-items:center; gap:20px; min-height:62px; }
+.hm-header-brand { flex:none; font-size:17px; letter-spacing:.045em; }
+.hm-header-brand > span { border-radius:9px; }
+.hm-site-header .hm-header-nav { display:none; margin-inline:auto; }
+.hm-site-header .hm-header-actions { margin-left:auto; }
+.hm-site-header .hm-header-ticker { display:flex; width:100%; align-items:center; border-top:1px solid var(--border); padding-inline:clamp(12px,3vw,32px); overflow:hidden; }
+.hm-site-header .hm-header-ticker .score-ticker-responsive { flex:1 1 100%; width:100%; margin:0; border:0; padding:7px 0; }
+.hm-site-header .hm-header-ticker .score-ticker-item { background:transparent; border-radius:0; border-right:1px solid var(--border); }
+.hm-site-header .hm-header-ticker .score-ticker-track { gap:8px; }
+.hm-header-nav a[aria-current="page"] > span { display:none; }
+.hm-header-nav a { font-weight:550; white-space:nowrap; }
+@media (min-width:1100px) {
+  .hm-site-header .hm-header-nav { display:flex; }
+  .hm-site-header .hm-header-source, body:has(.hm-home-preview) .hm-header-mobile, .hm-header-mobile { display:none; }
+}
+@media (max-width:1099px) {
+  .hm-site-header .hm-header-source { display:grid; }
+  .hm-header-mobile { display:grid; }
+  body:has(.hm-site-header) > main { padding-bottom:96px; }
+}
+@media (max-width:600px) {
+  .hm-site-header .hm-header-row { min-height:55px; gap:8px; }
+  .hm-header-brand { font-size:15px; letter-spacing:.025em; }
+  .hm-site-header .hm-header-ticker { padding-inline:10px; }
+}
+html.hm-theme-changing::view-transition-old(root) { animation:none; mix-blend-mode:normal; }
+html.hm-theme-changing::view-transition-new(root) { animation:hm-theme-reveal 520ms cubic-bezier(.2,.75,.25,1) both; mix-blend-mode:normal; }
+@keyframes hm-theme-reveal {
+  from { clip-path:circle(0 at var(--hm-theme-x) var(--hm-theme-y)); opacity:.75; }
+  to { clip-path:circle(var(--hm-theme-radius) at var(--hm-theme-x) var(--hm-theme-y)); opacity:1; }
+}
+@media (prefers-reduced-motion:reduce) {
+  html.hm-theme-changing::view-transition-new(root) { animation:none; }
+}

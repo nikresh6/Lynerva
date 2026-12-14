@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { PointerEvent, KeyboardEvent } from "react";
 import type { MarketFamily, MarketOpportunity } from "@/lib/markets/types";
 import { MarketTable } from "./market-table";
 
@@ -52,7 +53,11 @@ const settled = [
   { player: "Saquon Barkley", prop: "Receptions", line: 2.5, actual: 2, grade: 78, day: 3 },
   { player: "Lamar Jackson", prop: "Passing yards", line: 220.5, actual: 244, grade: 75, day: 5 },
   { player: "Ja'Marr Chase", prop: "Receiving yards", line: 80.5, actual: 74, grade: 73, day: 6 },
-].map((bet, index) => ({ ...bet, id: index, won: bet.actual > bet.line }));
+].map((bet, index) => {
+  const price = [55, 51, 56, 53, 52, 49, 57, 54, 48, 52, 55][index];
+  const won = bet.actual > bet.line;
+  return { ...bet, id: index, price, won, net: won ? (100 - price) / price : -1 };
+});
 
 const gradeBands = [
   { label: "90+", min: 90, max: 100 },
@@ -61,14 +66,16 @@ const gradeBands = [
 ];
 
 const sourceExamples = [
-  { name: "Sample source A", count: 48, error: 0.18, priorError: 0.22, weight: 42, prior: 36, reason: "Lower probability forecast error over the evaluation sample." },
-  { name: "Sample source B", count: 48, error: 0.23, priorError: 0.22, weight: 33, prior: 34, reason: "Slightly higher error in the evaluation sample." },
-  { name: "Sample source C", count: 48, error: 0.27, priorError: 0.24, weight: 25, prior: 30, reason: "Higher forecast error in the evaluation sample." },
+  { name: "Sample source A", count: 48, error: 0.18, priorError: 0.22, weight: 31, prior: 24, reason: "Lower probability forecast error." },
+  { name: "Sample source B", count: 48, error: 0.23, priorError: 0.22, weight: 23, prior: 24, reason: "Slightly higher probability forecast error." },
+  { name: "Sample source C", count: 48, error: 0.27, priorError: 0.24, weight: 15, prior: 20, reason: "Higher probability forecast error." },
+  { name: "Sample source D", count: 48, error: 0.20, priorError: 0.21, weight: 21, prior: 18, reason: "Improved probability forecast error." },
+  { name: "Sample source E", count: 48, error: 0.29, priorError: 0.25, weight: 10, prior: 14, reason: "Higher probability forecast error." },
 ];
 
 const days = ["Start", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const sampleCurve = [0, ...days.slice(1).map((_, day) =>
-  Math.round(settled.filter(bet => bet.day <= day).reduce((sum, bet) => sum + (bet.won ? 0.8 : -1), 0) * 10) / 10
+  Math.round(settled.filter(bet => bet.day <= day).reduce((sum, bet) => sum + bet.net, 0) * 10) / 10
 )];
 
 function units(value: number) {
@@ -77,29 +84,63 @@ function units(value: number) {
 
 function TrackerPreview() {
   const [point, setPoint] = useState(sampleCurve.length - 1);
+  const [tradeDay, setTradeDay] = useState<number | null>(null);
+  const lastTap = useRef({ time: 0, index: -1 });
   const min = Math.min(0, ...sampleCurve) - 0.35;
   const max = Math.max(0, ...sampleCurve) + 0.35;
   const x = (index: number) => 14 + index * (292 / (sampleCurve.length - 1));
-  const y = (value: number) => 12 + (max - value) / (max - min) * 90;
+  const y = (value: number) => 12 + (max - value) / (max - min) * 112;
   const path = sampleCurve.map((value, index) => (index ? "L" : "M") + x(index) + " " + y(value)).join(" ");
-  const wins = settled.filter(bet => bet.won).length;
+  const cumulative = settled.filter(bet => bet.day < point);
+  const wins = cumulative.filter(bet => bet.won).length;
+  const trades = tradeDay === null ? [] : settled.filter(bet => bet.day === tradeDay - 1);
+  function pointAt(event: PointerEvent<SVGSVGElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const relative = (event.clientX - rect.left) / rect.width * 320;
+    return Math.max(0, Math.min(sampleCurve.length - 1, Math.round((relative - 14) / 292 * (sampleCurve.length - 1))));
+  }
+  function onPointerUp(event: PointerEvent<SVGSVGElement>) {
+    const index = pointAt(event);
+    setPoint(index);
+    if (event.pointerType !== "mouse") {
+      const now = performance.now();
+      if (now - lastTap.current.time < 350 && lastTap.current.index === index) {
+        setTradeDay(index);
+        lastTap.current = { time: 0, index: -1 };
+      } else lastTap.current = { time: now, index };
+    }
+  }
+  function onKeyDown(event: KeyboardEvent<SVGSVGElement>) {
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      setPoint(current => event.key === "Home" ? 0 : event.key === "End" ? sampleCurve.length - 1 : Math.max(0, Math.min(sampleCurve.length - 1, current + (event.key === "ArrowRight" ? 1 : -1))));
+    }
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setTradeDay(point); }
+  }
   return (
-    <section className="hm-overview-panel" aria-labelledby="hm-tracker-title">
+    <section className="hm-overview-panel hm-tracker-panel" aria-labelledby="hm-tracker-title">
       <div className="hm-overview-heading"><h2 id="hm-tracker-title">Auto Tracker</h2><span className="hm-overview-tag">Simulation</span></div>
       <div className="hm-tracker-summary">
         <div><div className="hm-overview-muted">{days[point]} · cumulative net</div><strong className={sampleCurve[point] < 0 ? "hm-overview-negative" : "hm-overview-accent"}>{units(sampleCurve[point])}</strong></div>
-        <div className="hm-tracker-record"><strong>{wins}-{settled.length - wins}</strong><span>Settled record</span></div>
+        <div className="hm-tracker-record"><strong>{wins}-{cumulative.length - wins}</strong><span>Settled through {days[point]}</span></div>
       </div>
-      <svg className="hm-tracker-chart" viewBox="0 0 320 112" role="img" aria-label={"Illustrative cumulative net units from " + units(sampleCurve[0]) + " to " + units(sampleCurve[sampleCurve.length - 1])}>
-        <path d={path + " L306 106 L14 106 Z"} fill="currentColor" opacity=".07" />
-        <line x1="14" x2="306" y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity=".35" strokeDasharray="4 5" />
-        <path d={path} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-        <line x1={x(point)} x2={x(point)} y1="9" y2="106" stroke="currentColor" strokeOpacity=".35" />
-        <circle cx={x(point)} cy={y(sampleCurve[point])} r="4.5" fill="currentColor" />
+      <svg className="hm-tracker-chart hm-tracker-interactive" viewBox="0 0 320 136" role="slider" tabIndex={0} aria-label="Inspect simulated performance by day. Press Enter for trades." aria-valuemin={0} aria-valuemax={sampleCurve.length - 1} aria-valuenow={point} aria-valuetext={days[point] + ", " + units(sampleCurve[point])}
+        onPointerDown={event => setPoint(pointAt(event))} onPointerMove={event => { if (event.pointerType === "mouse" || event.buttons) setPoint(pointAt(event)); }} onPointerUp={onPointerUp} onDoubleClick={() => setTradeDay(point)} onKeyDown={onKeyDown}>
+        <defs><linearGradient id="hm-tracker-glow" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="currentColor" stopOpacity=".22"/><stop offset="100%" stopColor="currentColor" stopOpacity="0"/></linearGradient></defs>
+        <path d={path + " L306 132 L14 132 Z"} fill="url(#hm-tracker-glow)" />
+        <line x1="14" x2="306" y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity=".22" strokeDasharray="3 5" />
+        <path className="hm-tracker-line" d={path} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        <line x1={x(point)} x2={x(point)} y1="5" y2="132" stroke="currentColor" strokeOpacity=".4" />
+        <circle cx={x(point)} cy={y(sampleCurve[point])} r="8" fill="currentColor" opacity=".18" />
+        <circle cx={x(point)} cy={y(sampleCurve[point])} r="4" fill="currentColor" />
       </svg>
-      <div className="hm-tracker-days" aria-hidden="true">{days.map(day => <span key={day}>{day}</span>)}</div>
-      <input className="hm-tracker-scrub" type="range" min={0} max={sampleCurve.length - 1} value={point} onChange={event => setPoint(Number(event.target.value))} aria-label="Inspect simulated tracker by day" aria-valuetext={days[point] + ", " + units(sampleCurve[point])} />
-      <p className="hm-overview-note">Illustrative settled results, assuming 1u risked and 0.8u net per win. Not account performance.</p>
+      <div className="hm-tracker-days">{days.map((day,index) => <button type="button" key={day} aria-pressed={index === point} onClick={() => setPoint(index)}>{day}</button>)}</div>
+      <div className="hm-tracker-footer"><span>Drag or double-tap chart</span><button type="button" onClick={() => setTradeDay(tradeDay === point ? null : point)} aria-expanded={tradeDay !== null}>Trades · {days[point]} ›</button></div>
+      {tradeDay !== null && <div className="hm-trade-drawer">
+        <div className="hm-overview-heading"><h2>Trades · {days[tradeDay]}</h2><button type="button" aria-label="Close trades" onClick={() => setTradeDay(null)}>×</button></div>
+        {trades.length ? trades.map(bet => <div key={bet.id} className="hm-result-bet"><div><strong>{bet.player}</strong><small>Over {bet.line} {bet.prop.toLowerCase()}</small><small>Entry {bet.price}¢ · Grade {bet.grade} · Risk 1u</small></div><div className="hm-result-outcome"><strong className={bet.won ? "hm-overview-accent" : "hm-overview-negative"}>{units(bet.net)}</strong><small>{bet.won ? "Win" : "Loss"} · Final {bet.actual}</small></div></div>) : <p className="hm-overview-note">No simulated settlements on this day.</p>}
+      </div>}
+      <p className="hm-overview-note">Fictional settlements and entry prices; net returns assume 1u risked, before fees. Not account performance.</p>
     </section>
   );
 }
@@ -116,9 +157,9 @@ function ResultsPreview() {
         return (
           <details className="hm-overview-detail" key={band.label}>
             <summary className="hm-result-summary">
-              <span className="hm-grade-label">{band.label}</span>
-              <span className="hm-result-bar" aria-hidden="true"><span style={{ width: rate + "%" }} /></span>
-              <span className="hm-result-record"><strong>{wins}-{bets.length - wins}</strong><small>{rate}% · {bets.length} settled</small></span>
+              <span className="hm-grade-label"><strong>{band.label}</strong><small>Grade</small></span>
+              <span className="hm-result-visual"><span className="hm-result-rate">{rate}% <small>hit rate</small></span><span className="hm-result-bar" aria-hidden="true">{bets.map((bet,index) => <span key={bet.id} className={index < wins ? "hm-result-win" : "hm-result-loss"} />)}</span></span>
+              <span className="hm-result-record"><strong>{wins}–{bets.length - wins}</strong><small>{bets.length} settled</small></span>
               <span className="hm-detail-chevron" aria-hidden="true">›</span>
             </summary>
             <div className="hm-result-list">
@@ -135,16 +176,19 @@ function ResultsPreview() {
 }
 
 function SourcesPreview() {
+  const [sort, setSort] = useState<"change" | "accuracy">("change");
+  const [expanded, setExpanded] = useState(false);
+  const ordered = [...sourceExamples].sort((a,b) => sort === "change" ? Math.abs(b.weight - b.prior) - Math.abs(a.weight - a.prior) : a.error - b.error);
   return (
     <section className="hm-overview-panel" aria-labelledby="hm-sources-title">
       <div className="hm-overview-heading"><h2 id="hm-sources-title">Projection sources</h2><span className="hm-overview-tag">Sample weights</span></div>
-      <p className="hm-overview-note">Tap a source for its sample accuracy and weight history.</p>
-      {sourceExamples.map(source => {
+      <div className="hm-source-tabs" aria-label="Sort sample sources"><button type="button" aria-pressed={sort === "change"} onClick={() => setSort("change")}>Biggest changes</button><button type="button" aria-pressed={sort === "accuracy"} onClick={() => setSort("accuracy")}>Best accuracy</button></div>
+      {(expanded ? ordered : ordered.slice(0,3)).map(source => {
         const change = source.weight - source.prior;
         return (
           <details className="hm-overview-detail" key={source.name}>
             <summary className="hm-source-summary">
-              <div><strong>{source.name}</strong><small>{source.count} scored forecasts</small></div>
+              <div><strong>{source.name}</strong><small>Brier {source.error.toFixed(2)} · {source.count} forecasts</small></div>
               <div className="hm-source-weight"><strong>{source.weight}%</strong><small className={change > 0 ? "hm-overview-accent" : "hm-overview-negative"}>{change > 0 ? "+" : ""}{change}pp</small></div>
               <span className="hm-detail-chevron" aria-hidden="true">›</span>
             </summary>
@@ -157,6 +201,7 @@ function SourcesPreview() {
           </details>
         );
       })}
+      <button type="button" className="hm-source-more" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>{expanded ? "Show top 3" : "View all " + sourceExamples.length + " sources"} <span>›</span></button>
     </section>
   );
 }

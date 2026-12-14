@@ -12,13 +12,14 @@ import {
 import { cn } from "@/lib/utils";
 import { AccountMenu } from "./account-menu";
 import { ThemeToggle } from "./theme-toggle";
+import "./site-header.css";
 import {
   ScoreTicker,
   useTickerGames,
 } from "./score-ticker";
 
 const desktopLinks = [
-  ["Picks", "/", BarChart3],
+  ["Home", "/", BarChart3],
   ["Live", "/live", Radio],
   ["Builder", "/builder", Layers3],
   ["Results", "/results", Trophy],
@@ -36,12 +37,12 @@ export function SiteHeader() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 border-b bg-[var(--header)] backdrop-blur-2xl">
+      <header className="hm-site-header sticky top-0 z-40 border-b bg-[var(--header)] backdrop-blur-2xl">
         <div className="mx-auto max-w-[1480px] px-4 sm:px-6 lg:px-8">
-          <div className="flex min-h-14 flex-wrap items-center gap-x-4">
+          <div className="hm-header-row">
           <a
             href="/"
-            className="group inline-flex items-center gap-2.5 text-[15px] font-semibold tracking-[0.14em]"
+            className="hm-header-brand group inline-flex items-center gap-2.5 font-semibold"
           >
             <span className="relative grid size-7 place-items-center rounded-[9px] border bg-surface shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]">
               <span className="absolute inset-[5px] rotate-45 rounded-[3px] border border-accent/45" />
@@ -51,7 +52,7 @@ export function SiteHeader() {
           </a>
 
           <nav
-            className="hidden shrink-0 items-center gap-1 sm:flex"
+            className="hm-header-nav items-center gap-1"
             aria-label="Primary navigation"
           >
             {desktopLinks.map(([label, href]) => {
@@ -77,14 +78,12 @@ export function SiteHeader() {
             })}
           </nav>
 
-          <ScoreTicker games={tickerGames} />
-
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <div className="hm-header-actions ml-auto flex shrink-0 items-center gap-1.5">
             <a
               href="/sources"
               aria-label="Projection sources"
               className={cn(
-                "grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-foreground sm:hidden",
+                "grid size-9 place-items-center rounded-lg text-muted transition-colors hover:bg-surface hover:text-foreground hm-header-source",
                 pathname === "/sources" && "bg-accent-bg text-accent",
               )}
             >
@@ -95,10 +94,11 @@ export function SiteHeader() {
           </div>
           </div>
         </div>
+        {tickerGames.length > 0 && <div className="hm-header-ticker"><ScoreTicker games={tickerGames} /></div>}
       </header>
 
       <nav
-        className="mobile-nav-shell fixed inset-x-0 bottom-0 z-50 grid min-h-[64px] grid-cols-5 border-t px-2 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] sm:hidden"
+        className="hm-header-mobile mobile-nav-shell fixed inset-x-0 bottom-0 z-50 grid min-h-[64px] grid-cols-5 border-t px-2 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] sm:hidden"
         aria-label="Mobile navigation"
       >
         {mobileLinks.map(([label, href, Icon]) => {
