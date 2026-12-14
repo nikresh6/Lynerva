@@ -90,8 +90,8 @@ export function SiteHeader() {
           </div>
           </div>
         </div>
-        {tickerGames.length > 0 && <div className="hm-header-ticker"><ScoreTicker games={tickerGames} /></div>}
       </header>
+      {tickerGames.length > 0 && <div className="hm-header-ticker hm-score-strip"><ScoreTicker games={tickerGames} /></div>}
 
       <nav
         className="hm-header-mobile mobile-nav-shell fixed inset-x-0 bottom-0 z-50 grid min-h-[64px] grid-cols-5 border-t px-2 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))] sm:hidden"
