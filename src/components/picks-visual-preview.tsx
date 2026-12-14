@@ -82,15 +82,13 @@ const sourceExamples = [
 ];
 
 const days = ["Start", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const sampleCurve = [0, ...days.slice(1).map((_, day) =>
-  Math.round(settled.filter(bet => bet.day <= day).reduce((sum, bet) => sum + bet.net, 0) * 10) / 10
-)];
-
 function units(value: number) {
   return (value > 0 ? "+" : "") + value.toFixed(1) + "u";
 }
 
-function TrackerPreview({ full = false }: { full?: boolean }) {
+function TrackerPreview({ full = false, bets = settled, stake = 1 }: { full?: boolean; bets?: typeof settled; stake?: number }) {
+  const sampleCurve = [0,...days.slice(1).map((_,day)=>bets.filter(b=>b.day<=day).reduce((n,b)=>n+b.net*stake,0))];
+  const showAmount=(v:number)=>full?dollars(v):units(v);
   const [point, setPoint] = useState(sampleCurve.length - 1);
   const [tradeDay, setTradeDay] = useState<number | null>(null);
   const lastTap = useRef({ time: 0, index: -1 });
@@ -99,9 +97,9 @@ function TrackerPreview({ full = false }: { full?: boolean }) {
   const x = (index: number) => 14 + index * (292 / (sampleCurve.length - 1));
   const y = (value: number) => 12 + (max - value) / (max - min) * 112;
   const path = sampleCurve.map((value, index) => (index ? "L" : "M") + x(index) + " " + y(value)).join(" ");
-  const cumulative = settled.filter(bet => bet.day < point);
+  const cumulative = bets.filter(bet => bet.day < point);
   const wins = cumulative.filter(bet => bet.won).length;
-  const trades = tradeDay === null ? [] : settled.filter(bet => bet.day === tradeDay - 1);
+  const trades = tradeDay === null ? [] : bets.filter(bet => bet.day === tradeDay - 1);
   function pointAt(event: PointerEvent<SVGSVGElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     const relative = (event.clientX - rect.left) / rect.width * 320;
@@ -113,7 +111,7 @@ function TrackerPreview({ full = false }: { full?: boolean }) {
     if (event.pointerType !== "mouse") {
       const now = performance.now();
       if (now - lastTap.current.time < 350 && lastTap.current.index === index) {
-        setTradeDay(index);
+        if(full)setTradeDay(index);else window.location.assign("/auto-tracker");
         lastTap.current = { time: 0, index: -1 };
       } else lastTap.current = { time: now, index };
     }
@@ -123,17 +121,17 @@ function TrackerPreview({ full = false }: { full?: boolean }) {
       event.preventDefault();
       setPoint(current => event.key === "Home" ? 0 : event.key === "End" ? sampleCurve.length - 1 : Math.max(0, Math.min(sampleCurve.length - 1, current + (event.key === "ArrowRight" ? 1 : -1))));
     }
-    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setTradeDay(point); }
+    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); if(full)setTradeDay(point);else window.location.assign("/auto-tracker"); }
   }
   return (
     <section className="hm-overview-panel hm-tracker-panel" aria-labelledby="hm-tracker-title">
-      <div className="hm-overview-heading"><h2 id="hm-tracker-title">{full ? "Performance history" : <a href="/auto-tracker">Auto Tracker ›</a>}</h2><span className="hm-overview-tag">Simulation</span></div>
+      <div className="hm-overview-heading"><h2 id="hm-tracker-title">{full ? "Performance history" : <a href="/auto-tracker">Auto Tracker ›</a>}</h2><span className="hm-overview-tag">Sample record</span></div>
       <div className="hm-tracker-summary">
-        <div><div className="hm-overview-muted">{days[point]} · cumulative net</div><strong className={sampleCurve[point] < 0 ? "hm-overview-negative" : "hm-overview-accent"}>{units(sampleCurve[point])}</strong></div>
+        <div><div className="hm-overview-muted">{days[point]} · cumulative net</div><strong className={sampleCurve[point] < 0 ? "hm-overview-negative" : "hm-overview-accent"}>{showAmount(sampleCurve[point])}</strong></div>
         <div className="hm-tracker-record"><strong>{wins}-{cumulative.length - wins}</strong><span>Settled through {days[point]}</span></div>
       </div>
-      <svg className="hm-tracker-chart hm-tracker-interactive" viewBox="0 0 320 136" role="slider" tabIndex={0} aria-label="Inspect simulated performance by day. Press Enter for trades." aria-valuemin={0} aria-valuemax={sampleCurve.length - 1} aria-valuenow={point} aria-valuetext={days[point] + ", " + units(sampleCurve[point])}
-        onPointerDown={event => setPoint(pointAt(event))} onPointerMove={event => { if (event.pointerType === "mouse" || event.buttons) setPoint(pointAt(event)); }} onPointerUp={onPointerUp} onDoubleClick={() => setTradeDay(point)} onKeyDown={onKeyDown}>
+      <svg className="hm-tracker-chart hm-tracker-interactive" viewBox="0 0 320 136" role="slider" tabIndex={0} aria-label="Inspect hypothetical historical return by day. Press Enter for details." aria-valuemin={0} aria-valuemax={sampleCurve.length - 1} aria-valuenow={point} aria-valuetext={days[point] + ", " + showAmount(sampleCurve[point])}
+        onPointerDown={event => setPoint(pointAt(event))} onPointerMove={event => { if (event.pointerType === "mouse" || event.buttons) setPoint(pointAt(event)); }} onPointerUp={onPointerUp} onDoubleClick={() => full?setTradeDay(point):window.location.assign("/auto-tracker")} onKeyDown={onKeyDown}>
         <defs><linearGradient id="hm-tracker-glow" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="currentColor" stopOpacity=".22"/><stop offset="100%" stopColor="currentColor" stopOpacity="0"/></linearGradient></defs>
         <path d={path + " L306 132 L14 132 Z"} fill="url(#hm-tracker-glow)" />
         <line x1="14" x2="306" y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity=".22" strokeDasharray="3 5" />
@@ -146,13 +144,20 @@ function TrackerPreview({ full = false }: { full?: boolean }) {
       <div className="hm-tracker-footer"><span>Drag or double-tap chart</span>{full ? <button type="button" onClick={() => setTradeDay(tradeDay === point ? null : point)} aria-expanded={tradeDay !== null}>Trades · {days[point]} ›</button> : <a href="/auto-tracker">View tracker ›</a>}</div>
       {tradeDay !== null && <div className="hm-trade-drawer">
         <div className="hm-overview-heading"><h2>Trades · {days[tradeDay]}</h2><button type="button" aria-label="Close trades" onClick={() => setTradeDay(null)}>×</button></div>
-        {trades.length ? trades.map(bet => <div key={bet.id} className="hm-result-bet"><div><strong>{bet.player}</strong><small>Over {bet.line} {bet.prop.toLowerCase()}</small><small>Entry {bet.price}¢ · Grade {bet.grade} · Risk 1u</small></div><div className="hm-result-outcome"><strong className={bet.won ? "hm-overview-accent" : "hm-overview-negative"}>{units(bet.net)}</strong><small>{bet.won ? "Win" : "Loss"} · Final {bet.actual}</small></div></div>) : <p className="hm-overview-note">No simulated settlements on this day.</p>}
+        {trades.length ? trades.map(bet => <div key={bet.id} className="hm-result-bet"><div><strong>{bet.player}</strong><small>Over {bet.line} {bet.prop.toLowerCase()}</small><small>Entry {bet.price}¢ · Grade {bet.grade} · Risk {full?"$"+stake.toFixed(2):"1u"}</small></div><div className="hm-result-outcome"><strong className={bet.won ? "hm-overview-accent" : "hm-overview-negative"}>{showAmount(bet.net*stake)}</strong><small>{bet.won ? "Win" : "Loss"} · Final {bet.actual}</small></div></div>) : <p className="hm-overview-note">No qualifying settlements on this day.</p>}
       </div>}
-      <p className="hm-overview-note">Fictional settlements and entry prices; net returns assume 1u risked, before fees. Not account performance.</p>
+      <p className="hm-overview-note">Sample entry prices and settled outcomes. Returns before fees; no orders placed.</p>
     </section>
   );
 }
 
+function ChoiceBar({label,value,options,onChange}:{label:string;value:string;options:{id:string;label:string}[];onChange:(value:string)=>void}){
+  return <div className="hm-choice-bar" role="group" aria-label={label}>{options.map(o=><button key={o.id} type="button" aria-pressed={value===o.id} onClick={()=>onChange(o.id)}>{o.label}</button>)}</div>;
+}
+const marketChoices=[{id:"all",label:"All"},{id:"passing_yards",label:"Passing"},{id:"rushing_yards",label:"Rushing"},{id:"receiving_yards",label:"Receiving"},{id:"receptions",label:"Receptions"}];
+const outcomeChoices=[{id:"all",label:"All outcomes"},{id:"hit",label:"Wins"},{id:"miss",label:"Losses"}];
+const gradeChoices=[{id:"all",label:"All grades"},...gradeBands.map(b=>({id:String(b.min),label:b.label})),{id:"0",label:"Below 70"}];
+const dollars=(v:number)=>(v<0?"-":"+")+"$"+Math.abs(v).toFixed(2);
 function ResultsPreview() {
   return (
     <section className="hm-overview-panel" aria-labelledby="hm-results-title">
@@ -185,19 +190,13 @@ function SourcesPreview({ full = false }: { full?: boolean }) {
       {(full ? ordered : ordered.slice(0,3)).map(source => {
         const change = source.weight - source.prior;
         return (
-          <details className="hm-overview-detail" key={source.name}>
-            <summary className="hm-source-summary">
+          <a href="/sources" className="hm-page-row hm-source-link" key={source.name}>
+            <div className="hm-source-summary">
               <div><strong>{source.name}</strong><small>Accuracy rank {sourceExamples.slice().sort((a,b)=>a.error-b.error).findIndex(s=>s.name===source.name)+1} of {sourceExamples.length} · {source.count} forecasts</small></div>
               <div className="hm-source-weight"><strong>{source.weight}%</strong><small className={change > 0 ? "hm-overview-accent" : "hm-overview-negative"}>{change > 0 ? "+" : ""}{change}pp</small></div>
               <span className="hm-detail-chevron" aria-hidden="true">›</span>
-            </summary>
-            <div className="hm-source-detail">
-              <div className="hm-source-weight-track"><span style={{ width: source.weight + "%" }} /></div>
-              <div className="hm-source-metrics"><span>Previous weight <strong>{source.prior}%</strong></span><span>Forecast performance <strong>{source.error<source.priorError?"Improved":source.error>source.priorError?"Declined":"Unchanged"}</strong></span></div>
-              <p>{source.error<source.priorError?"Probability forecasts improved versus the previous period.":source.error>source.priorError?"Probability forecasts were less accurate than in the previous period.":"Probability forecast accuracy was unchanged."}</p>
-              <p>Illustrative weight adjustment only. No actual model weights are changed.</p>
             </div>
-          </details>
+          </a>
         );
       })}
       {!full && <a href="/sources" className="hm-source-more">View all {sourceExamples.length} sources <span>›</span></a>}
@@ -223,14 +222,7 @@ export function PicksVisualPreview() {
           <div className="filter-dock premium-panel flex flex-wrap gap-2 rounded-2xl p-2.5">
             <input aria-label="Search sample players" value={query} onChange={event => setQuery(event.target.value)}
               placeholder="Search players, teams or stats" className="min-w-0 flex-1 rounded-lg border bg-surface px-3 text-sm" />
-            <select aria-label="Sample market type" value={family} onChange={event => setFamily(event.target.value as MarketFamily | "all")}
-              className="rounded-lg border bg-surface px-3 text-xs">
-              <option value="all">All markets</option>
-              <option value="passing_yards">Passing yards</option>
-              <option value="rushing_yards">Rushing yards</option>
-              <option value="receiving_yards">Receiving yards</option>
-              <option value="receptions">Receptions</option>
-            </select>
+            <ChoiceBar label="Market type" value={family} options={marketChoices} onChange={v=>setFamily(v as MarketFamily|"all")}/>
           </div>
           <MarketTable markets={rows} emptyMessage="No sample cards match your filters." visualPreview compact />
         </div>
@@ -251,22 +243,26 @@ function ResearchPage({ title, kicker, description, children }: {title:string; k
     {children}<p className="hm-home-disclaimer">Fictional presentation data only. No account activity, live trades, real player statistics or model changes.</p>
   </section>;
 }
-function StatStrip({items}:{items:{label:string;value:string;sub?:string}[]}) {
-  return <div className="hm-stat-strip hm-inline-stats">{items.map(item=><div key={item.label}><span>{item.label}</span><strong>{item.value}</strong>{item.sub&&<small>{item.sub}</small>}</div>)}</div>;
-}
-function SampleTradeRows({bets}:{bets:typeof settled}) {
-  return <div>{bets.map(bet=><div className="hm-detail-trade" key={bet.id}><div className="hm-detail-grade">{bet.grade}</div><div><strong>{bet.player}</strong><small>Over {bet.line} {bet.prop.toLowerCase()} · {days[bet.day+1]} · {bet.price}¢ entry</small></div><div className="hm-trade-final"><strong>{bet.actual}</strong><small>Final</small></div><div className="hm-result-outcome"><strong className={bet.won?"hm-overview-accent":"hm-overview-negative"}>{units(bet.net)}</strong><small>{bet.won?"Hit":"Miss"}</small></div></div>)}</div>;
-}
 const totalWins = settled.filter(b=>b.won).length;
 const netUnits = settled.reduce((sum,b)=>sum+b.net,0);
 export function TrackerFullPreview(){
-  const [filter,setFilter]=useState("all");
   const [minimum,setMinimum]=useState("70");
+  const [stakeText,setStakeText]=useState("2.50");
+  const [filter,setFilter]=useState("all");
+  const stake=Number(stakeText);
+  const valid=Number.isFinite(stake)&&stake>0&&stake<=100000;
   const eligible=settled.filter(b=>b.grade>=Number(minimum));
-  const visible=eligible.filter(b=>filter==="all"||(filter==="hit"?b.won:!b.won));
-  return <ResearchPage title="Auto Tracker" kicker="Model performance" description="Follow the hypothetical record of automatically captured picks.">
-    <StatStrip items={[{label:"Net return",value:units(netUnits),sub:"All sample settlements"},{label:"Settled",value:String(settled.length)},{label:"Hit rate",value:Math.round(totalWins/settled.length*100)+"%"},{label:"ROI",value:(netUnits/settled.length*100).toFixed(1)+"%",sub:"Before fees"}]}/>
-    <div className="hm-detail-columns"><div><TrackerPreview full/></div><section className="hm-overview-panel"><div className="hm-overview-heading"><h2>Tracking record</h2><span className="hm-overview-tag">This week</span></div><p className="hm-overview-note">All entries are hypothetical, with one unit risked per settled pick.</p><div className="hm-detail-controls"><label>Grade <select value={minimum} onChange={e=>setMinimum(e.target.value)}><option value="0">All grades</option><option value="70">70+</option><option value="80">80+</option><option value="90">90+</option></select></label><label>Outcome <select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All</option><option value="hit">Hits</option><option value="miss">Misses</option></select></label></div><p className="hm-overview-note">{visible.length} matching settlements · {units(visible.reduce((s,b)=>s+b.net,0))}</p><SampleTradeRows bets={visible}/></section></div>
+  const shown=eligible.filter(b=>filter==="all"||(filter==="hit"?b.won:!b.won)).sort((a,b)=>b.day-a.day||b.grade-a.grade);
+  const net=eligible.reduce((sum,b)=>sum+b.net,0);
+  const wins=eligible.filter(b=>b.won).length;
+  return <ResearchPage title="Auto Tracker" kicker="Historical record" description="See what your rules would have earned using recorded entries and settlements.">
+    <section className="hm-tracker-configuration"><div><h2>Tracking rules</h2><p>One fixed stake per qualifying market at its recorded pregame entry.</p></div><label>Stake per pick <span className="hm-stake-field"><span>$</span><input type="number" inputMode="decimal" min=".01" max="100000" step=".01" value={stakeText} onChange={e=>setStakeText(e.target.value)} aria-invalid={!valid}/></span></label><div><span className="hm-control-label">Minimum grade</span><ChoiceBar label="Minimum grade" value={minimum} options={[{id:"0",label:"Any"},{id:"70",label:"70+"},{id:"80",label:"80+"},{id:"90",label:"90+"}]} onChange={setMinimum}/></div></section>
+    {!valid?<p role="alert">Enter a positive stake between $0.01 and $100,000.</p>:<><TrackerPreview full bets={eligible} stake={stake}/><div className="hm-tracker-facts"><span><b>{eligible.length}</b> qualifying picks</span><span><b>{wins} / {eligible.length-wins}</b> wins / losses</span><span><b>{eligible.length?(net/eligible.length*100).toFixed(1):"0.0"}%</b> return on stakes</span><span><b>{dollars(net*stake)}</b> net result</span></div></>}
+    <section className="hm-results-section"><div className="hm-results-section-heading"><h2>Settlement history</h2><span>{shown.length} entries</span></div><ChoiceBar label="Settlement outcome" value={filter} options={outcomeChoices} onChange={setFilter}/>
+      {days.slice(1).map((day,i)=>{const rows=shown.filter(b=>b.day===i);return rows.length?<div className="hm-journal-day" key={day}><h3>{day} <span>{rows.length} settled</span></h3>{rows.map(b=><div key={b.id} className="hm-ledger-row"><div><strong>{b.player}</strong><small>Over {b.line} {b.prop.toLowerCase()} · Grade {b.grade}</small></div><span>{b.price}¢ entry</span><span>{b.actual} final</span><strong className={b.won?"hm-overview-accent":"hm-overview-negative"}>{valid?dollars(b.net*stake):units(b.net)} <small>{b.won?"Win":"Loss"}</small></strong></div>)}</div>:null})}
+      {!shown.length&&<p className="hm-overview-note">No qualifying records.</p>}
+      <p className="hm-overview-note">Preview records are fictional. Actual kickoff quote snapshots, executable quantities, fees and settlements must be supplied by the market data integration before these figures represent historical performance.</p>
+    </section>
   </ResearchPage>;
 }
 export function ResultsFullPreview(){
@@ -293,10 +289,10 @@ export function ResultsFullPreview(){
       <div className="hm-results-band-head"><span>Grade</span><span>Hit rate</span><span>Record</span><span>Net return</span></div>
       {bands.map(band=>{const bets=settled.filter(b=>b.grade>=band.min&&b.grade<=band.max),wins=bets.filter(b=>b.won).length,rate=bets.length?Math.round(wins/bets.length*100):0,net=bets.reduce((n,b)=>n+b.net,0);return <button type="button" className="hm-results-band" key={band.min} id={"grade-"+band.min} aria-pressed={grade===String(band.min)} onClick={()=>setGrade(grade===String(band.min)?"all":String(band.min))}><strong>{band.label}</strong><span className="hm-results-band-rate"><span className="hm-results-meter"><i style={{width:rate+"%"}}/></span><b>{bets.length?rate+"%":"N/A"}</b></span><span>{bets.length?wins+"–"+(bets.length-wins):"No picks"}</span><strong className={net>=0?"hm-overview-accent":"hm-overview-negative"}>{bets.length?units(net):"—"}</strong></button>})}
     </section>
-    <section className="hm-results-section"><div className="hm-results-section-heading"><h2>Settled picks</h2><span>{shown.length} of {settled.length} picks</span></div>
-      <div className="hm-results-filters"><div className="hm-results-segment" aria-label="Outcome filter">{[{id:"all",label:"All outcomes"},{id:"hit",label:"Wins"},{id:"miss",label:"Losses"}].map(f=><button key={f.id} type="button" aria-pressed={outcome===f.id} onClick={()=>setOutcome(f.id)}>{f.label}</button>)}</div><select aria-label="Grade filter" value={grade} onChange={e=>setGrade(e.target.value)}><option value="all">All grades</option>{bands.map(b=><option key={b.min} value={b.min}>{b.label}</option>)}</select></div>
+    <section className="hm-results-section"><div className="hm-results-section-heading"><h2>Settled picks</h2><span>Sample week · {shown.length} of {settled.length} picks</span></div>
+      <div className="hm-results-filters"><div className="hm-results-segment" aria-label="Outcome filter">{[{id:"all",label:"All outcomes"},{id:"hit",label:"Wins"},{id:"miss",label:"Losses"}].map(f=><button key={f.id} type="button" aria-pressed={outcome===f.id} onClick={()=>setOutcome(f.id)}>{f.label}</button>)}</div><ChoiceBar label="Grade filter" value={grade} options={gradeChoices} onChange={setGrade}/></div>
       <div className="hm-results-journal"><div className="hm-results-journal-head"><span>Player / pick</span><span>Grade</span><span>Entry</span><span>Actual</span><span>Result</span></div>
-      {shown.map(b=><div key={b.id} className="hm-results-journal-row"><div><strong>{b.player}</strong><small>Over {b.line} {b.prop.toLowerCase()} · {days[b.day+1]}</small></div><span className="hm-results-journal-grade"><small>Grade</small><b>{b.grade}</b></span><span><small>Entry</small>{b.price}¢</span><span><small>Actual</small><b>{b.actual}</b></span><span className={b.won?"hm-overview-accent":"hm-overview-negative"}><b>{units(b.net)}</b><small>{b.won?"Win":"Loss"}</small></span></div>)}
+      {days.slice(1).map((day,i)=>({day,rows:shown.filter(b=>b.day===i)})).reverse().map(({day,rows})=>rows.length?<div className="hm-journal-day" key={day}><h3>{day} <span>{rows.length} picks</span></h3>{rows.map(b=><div key={b.id} className="hm-results-journal-row"><div><strong>{b.player}</strong><small>Over {b.line} {b.prop.toLowerCase()} · {days[b.day+1]}</small></div><span className="hm-results-journal-grade"><small>Grade</small><b>{b.grade}</b></span><span><small>Entry</small>{b.price}¢</span><span><small>Actual</small><b>{b.actual}</b></span><span className={b.won?"hm-overview-accent":"hm-overview-negative"}><b>{units(b.net)}</b><small>{b.won?"Win":"Loss"}</small></span></div>)}</div>:null)}
       {!shown.length&&<p className="hm-overview-note">No settled picks match these filters.</p>}</div>
     </section>
   </ResearchPage>;
@@ -309,25 +305,25 @@ export function SourcesFullPreview(){
   const change=source.weight-source.prior;
   const sorted=sourceExamples.slice().sort((a,b)=>order==="weight"?b.weight-a.weight:order==="change"?Math.abs(b.weight-b.prior)-Math.abs(a.weight-a.prior):a.error-b.error);
   return <ResearchPage title="Sources" kicker="Projection sources" description="See which providers forecast best and how much influence each has on the model.">
-    <div className="hm-source-lead"><div><span className="hm-results-caption">Top-ranked provider</span><h2>{ranked[0].name}</h2><p>Most accurate probability forecasts among {ranked.length} sample providers.</p></div><div><span className="hm-results-caption">Forecasts compared</span><strong>{sourceExamples.reduce((n,s)=>n+s.count,0)}</strong><span className="hm-results-caption">Sample provider observations</span></div></div>
-    <section className="hm-results-section"><div className="hm-results-section-heading"><h2>Provider comparison</h2><select aria-label="Sort sources" value={order} onChange={e=>setOrder(e.target.value)}><option value="accuracy">Best forecast accuracy</option><option value="weight">Highest model weight</option><option value="change">Biggest weight change</option></select></div>
+    <div className="hm-source-lead"><div><span className="hm-results-caption">Top-ranked provider</span><h2>{ranked[0].name}</h2><p>Ranked first among {ranked.length} example providers.</p></div><div><span className="hm-results-caption">Forecasts compared</span><strong>{sourceExamples.reduce((n,s)=>n+s.count,0)}</strong><span className="hm-results-caption">Sample provider observations</span></div></div>
+    <section className="hm-results-section"><div className="hm-results-section-heading"><h2>Provider comparison</h2><ChoiceBar label="Sort sources" value={order} options={[{id:"accuracy",label:"Accuracy"},{id:"weight",label:"Model weight"},{id:"change",label:"Weight change"}]} onChange={setOrder}/></div>
     <div className="hm-source-table-head"><span>Provider</span><span>Accuracy rank</span><span>Model weight</span><span>Change</span></div>
     {sorted.map(s=>{const delta=s.weight-s.prior;return <button type="button" className="hm-source-table-row" key={s.name} aria-pressed={selected===s.name} onClick={()=>setSelected(s.name)}><span><strong>{s.name}</strong><small>{s.count} forecasts</small></span><span>#{ranked.findIndex(r=>r.name===s.name)+1}</span><span className="hm-source-table-weight"><i><b style={{width:s.weight+"%"}}/></i><strong>{s.weight}%</strong></span><strong className={delta>=0?"hm-overview-accent":"hm-overview-negative"}>{delta>0?"+":""}{delta}pp</strong></button>})}</section>
-    <section className="hm-results-section"><div className="hm-results-section-heading"><h2>{source.name}</h2><span>Selected provider</span></div><div className="hm-source-explanation"><div><span className="hm-results-caption">Model weight</span><strong>{source.prior}% <span>→</span> {source.weight}%</strong><p className={change>=0?"hm-overview-accent":"hm-overview-negative"}>{change>0?"+":""}{change} percentage points</p></div><div><span className="hm-results-caption">What changed?</span><p>{source.error<source.priorError?"Its probability forecasts improved compared with the previous period, increasing its illustrative influence.":source.error>source.priorError?"Its probability forecasts became less accurate compared with the previous period, reducing its illustrative influence.":"Its probability forecast accuracy was unchanged."}</p><p className="hm-overview-note">Accuracy rank compares probability forecast error, not the percentage of picks won. Stat-specific accuracy and actual source history require real data.</p></div></div></section>
+    <section className="hm-results-section"><div className="hm-results-section-heading"><h2>{source.name}</h2><span>Selected provider</span></div><div className="hm-source-explanation"><div><span className="hm-results-caption">Model weight</span><strong>{source.prior}% <span>→</span> {source.weight}%</strong><p className={change>=0?"hm-overview-accent":"hm-overview-negative"}>{change>0?"+":""}{change} percentage points</p></div><div><span className="hm-results-caption">What changed?</span><p>{source.error<source.priorError?"Its predictions were closer to actual outcomes than in the previous period. Its example model weight increased.":source.error>source.priorError?"Its predictions were less accurate than in the previous period. Its example model weight decreased.":"Its probability forecast accuracy was unchanged."}</p><p className="hm-overview-note">Rank compares how well each provider predicted outcomes. It is not a win rate. Typical misses in yards, catches or other units are unavailable until actual stat forecasts are connected.</p></div></div></section>
   </ResearchPage>;
 }
 const statLabels:Record<string,string>={passing_yards:"Passing yards",rushing_yards:"Rushing yards",receiving_yards:"Receiving yards",receptions:"Receptions"};
 const mean=(v:readonly number[])=>v.length?v.reduce((s,x)=>s+x,0)/v.length:0;
 export function AnalyticsFullPreview(){
   const [tab,setTab]=useState<"players"|"teams"|"matchups">("players");
-  const [family,setFamily]=useState("passing_yards");
+  const [family,setFamily]=useState("all");
   const [query,setQuery]=useState("");
   const [selected,setSelected]=useState<MarketOpportunity|null>(null);
   const [lab,setLab]=useState<MarketOpportunity|null>(null);
   const [windowSize,setWindowSize]=useState(5);
   const visuals=usePlayerVisuals(specimens.map(s=>s.name));
-  const filtered=sampleMarkets.filter(m=>m.canonical?.family===family&&(m.canonical.subject+" "+m.eventTitle).toLowerCase().includes(query.toLowerCase().trim())).sort((a,b)=>mean(b.model.evidence.recentValues??[])-mean(a.model.evidence.recentValues??[]));
-  const active=selected&&selected.canonical?.family===family&&filtered.includes(selected)?selected:filtered[0];
+  const filtered=sampleMarkets.filter(m=>(family==="all"||m.canonical?.family===family)&&((m.canonical?.subject??"")+" "+m.eventTitle).toLowerCase().includes(query.toLowerCase().trim())).sort((a,b)=>mean(b.model.evidence.recentValues??[])-mean(a.model.evidence.recentValues??[]));
+  const active=selected&&filtered.includes(selected)?selected:filtered[0];
   const games=(active?.model.evidence.recentGames??[]).slice(0,windowSize).reverse();
   const values=games.map(g=>g.value);
   const avg=mean(values);
@@ -338,10 +334,10 @@ export function AnalyticsFullPreview(){
   const groupNames=(tab==="teams"?groups:matchups).filter(s=>s.toLowerCase().includes(query.toLowerCase().trim()));
   return <ResearchPage title="Analytics" kicker="Football intelligence" description="Explore player production, workload, teams and matchups independently of market prices.">
     <div className="hm-detail-tabs">{(["players","teams","matchups"] as const).map(t=><button type="button" key={t} aria-pressed={tab===t} onClick={()=>{setTab(t);setQuery("");}}>{t[0].toUpperCase()+t.slice(1)}</button>)}</div>
-    <div className="hm-detail-controls"><input aria-label="Search analytics" placeholder={tab==="players"?"Search player or team":"Search "+tab} value={query} onChange={e=>setQuery(e.target.value)}/>{tab==="players"&&<select aria-label="Statistic" value={family} onChange={e=>{setFamily(e.target.value);setSelected(null);}}>{Object.entries(statLabels).map(([k,v])=><option value={k} key={k}>{v}</option>)}</select>}</div>
-    {tab==="players"?<div className="hm-analytics-layout"><section className="hm-overview-panel"><div className="hm-overview-heading"><h2>{statLabels[family]} leaders</h2><span className="hm-overview-tag">Sample roster</span></div>{filtered.map((m,i)=>{const name=m.canonical?.subject??"";return <button key={m.platformMarketId} type="button" className="hm-player-row" aria-pressed={active===m} onClick={()=>setSelected(m)}><span className="text-xs text-muted">{i+1}</span><SubjectVisual market={m} visual={visuals[name]} size="md"/><span className="min-w-0"><strong>{name}</strong><small>{m.eventTitle.replace("-"," vs ")}</small></span><strong>{mean(m.model.evidence.recentValues??[]).toFixed(1)}</strong><span>›</span></button>})}{!filtered.length&&<p className="hm-overview-note">No sample players match.</p>}</section>
-      {active&&<div className="hm-detail-stack"><section className="hm-overview-panel"><div className="hm-player-hero"><SubjectVisual key={active.platformMarketId} market={active} visual={visuals[active.canonical?.subject??""]} size="lg"/><div><p className="hm-picks-kicker">{active.eventTitle.replace("-"," vs ")}</p><h2>{active.canonical?.subject}</h2><p className="hm-overview-note">{statLabels[family]} · fictional game history</p></div></div><StatStrip items={[{label:"Game average",value:avg.toFixed(1)},{label:"Typical variation",value:values.length>1?sd.toFixed(1):"N/A",sub:"Standard deviation"},{label:"Games",value:String(games.length)}]}/><div className="hm-overview-heading"><h2>Game performance</h2><div className="hm-detail-tabs compact">{[3,5].map(n=><button key={n} type="button" aria-pressed={windowSize===n} onClick={()=>setWindowSize(n)}>L{n}</button>)}</div></div><div className="hm-player-chart" aria-label="Sample game-by-game production">{games.map(g=><div key={g.week}><strong>{g.value}</strong><div className="hm-player-chart-track"><i style={{height:Math.max(3,g.value/max*100)+"%"}}/></div><small>W{g.week}</small><small>{g.opponent}</small></div>)}</div><button className="hm-source-more" type="button" onClick={()=>setLab(active)}>Open Bet Lab <span>›</span></button></section><BetContextInsights market={active} sample/></div>}
-    </div>:<div className="hm-grade-grid">{groupNames.map(name=>{const members=sampleMarkets.filter(m=>tab==="teams"?m.eventTitle.split("-")[0]===name:m.eventTitle===name);return <section className="hm-overview-panel" key={name}><div className="hm-overview-heading"><h2>{name.replace("-"," vs ")}</h2><span className="hm-overview-tag">{members.length} sample players</span></div>{members.map(m=><button className="hm-player-row" type="button" key={m.platformMarketId} onClick={()=>{setFamily(m.canonical?.family??"passing_yards");setSelected(m);setTab("players");setQuery("");}}><SubjectVisual market={m} visual={visuals[m.canonical?.subject??""]} size="sm"/><span><strong>{m.canonical?.subject}</strong><small>{statLabels[m.canonical?.family??""]}</small></span><strong>{mean(m.model.evidence.recentValues??[]).toFixed(1)}</strong><span>›</span></button>)}{!members.length&&<p className="hm-overview-note">No sample player history for this team.</p>}<p className="hm-overview-note">Team efficiency, pace, defensive splits and full matchup history need the underlying datasets.</p></section>})}{!groupNames.length&&<p>No matching sample teams or matchups.</p>}</div>}
+    <div className="hm-detail-controls"><input aria-label="Search analytics" placeholder={tab==="players"?"Search player or team":"Search "+tab} value={query} onChange={e=>setQuery(e.target.value)}/>{tab==="players"&&<ChoiceBar label="Statistic" value={family} options={marketChoices} onChange={v=>{setFamily(v);setSelected(null);}}/>}</div>
+    {tab==="players"?<div className="hm-analytics-layout"><section className="hm-overview-panel"><div className="hm-overview-heading"><h2>{family==="all"?"Players":statLabels[family]+" leaders"}</h2><span className="hm-overview-tag">Sample roster</span></div>{filtered.map((m,i)=>{const name=m.canonical?.subject??"";return <button key={m.platformMarketId} type="button" className="hm-player-row" aria-pressed={active===m} onClick={()=>setSelected(m)}><span className="text-xs text-muted">{i+1}</span><SubjectVisual market={m} visual={visuals[name]} size="md"/><span className="min-w-0"><strong>{name}</strong><small>{m.eventTitle.replace("-"," vs ")}</small></span><strong>{mean(m.model.evidence.recentValues??[]).toFixed(1)}</strong><span>›</span></button>})}{!filtered.length&&<p className="hm-overview-note">No sample players match.</p>}</section>
+      {active&&<div className="hm-detail-stack"><section className="hm-overview-panel"><div className="hm-player-hero"><SubjectVisual key={active.platformMarketId} market={active} visual={visuals[active.canonical?.subject??""]} size="lg"/><div><p className="hm-picks-kicker">{active.eventTitle.replace("-"," vs ")}</p><h2>{active.canonical?.subject}</h2><p className="hm-overview-note">{statLabels[active.canonical?.family??""]} · sample game history</p></div></div><div className="hm-player-outlook"><strong>{avg.toFixed(1)}</strong><span>Average over {games.length} recorded games</span><p>{active.canonical?.subject} averaged {avg.toFixed(1)} {statLabels[active.canonical?.family??""]?.toLowerCase()} over the selected games. Market line: {active.canonical?.threshold}. Historical variation: {sd.toFixed(1)}. These are sample observations, not an adjusted projection.</p></div><div className="hm-overview-heading"><h2>Game performance</h2><div className="hm-detail-tabs compact">{[3,5].map(n=><button key={n} type="button" aria-pressed={windowSize===n} onClick={()=>setWindowSize(n)}>L{n}</button>)}</div></div><div className="hm-player-chart" aria-label="Sample game-by-game production">{games.map(g=><div key={g.week}><strong>{g.value}</strong><div className="hm-player-chart-track"><i style={{height:Math.max(3,g.value/max*100)+"%"}}/></div><small>W{g.week}</small><small>{g.opponent}</small></div>)}</div></section><BetContextInsights market={active} sample/><section className="hm-player-props"><h2>Available props</h2>{sampleMarkets.filter(m=>m.canonical?.subject===active.canonical?.subject).sort((a,b)=>(b.lynervaScore??0)-(a.lynervaScore??0)).map(m=><button key={m.platformMarketId} type="button" className="hm-ledger-row" onClick={()=>setLab(m)}><div><strong>{m.canonical?.subject}</strong><small>Over {m.canonical?.threshold} {statLabels[m.canonical?.family??""]?.toLowerCase()}</small></div><span>Grade {m.lynervaScore}</span><strong>Bet Lab ›</strong></button>)}</section></div>}
+    </div>:<div className="hm-team-list">{groupNames.map(name=>{const members=sampleMarkets.filter(m=>tab==="teams"?m.eventTitle.split("-")[0]===name:m.eventTitle===name);return <section className="hm-overview-panel" key={name}><div className="hm-overview-heading"><h2>{name.replace("-"," vs ")}</h2><span className="hm-overview-tag">{members.length} sample players</span></div>{members.map(m=><button className="hm-player-row" type="button" key={m.platformMarketId} onClick={()=>{setFamily(m.canonical?.family??"passing_yards");setSelected(m);setTab("players");setQuery("");}}><SubjectVisual market={m} visual={visuals[m.canonical?.subject??""]} size="sm"/><span><strong>{m.canonical?.subject}</strong><small>{statLabels[m.canonical?.family??""]}</small></span><strong>{mean(m.model.evidence.recentValues??[]).toFixed(1)}</strong><span>›</span></button>)}{!members.length&&<p className="hm-overview-note">No sample player history for this team.</p>}<p className="hm-overview-note">Team efficiency, pace, defensive splits and full matchup history need the underlying datasets.</p></section>})}{!groupNames.length&&<p>No matching sample teams or matchups.</p>}</div>}
     {lab&&<BetLab market={lab} onClose={()=>setLab(null)} visualPreview/>}
   </ResearchPage>;
 }
