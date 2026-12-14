@@ -33,3 +33,7 @@ html.hm-theme-changing::view-transition-new(root) { animation:hm-theme-reveal 52
 @media (prefers-reduced-motion:reduce) {
   html.hm-theme-changing::view-transition-new(root) { animation:none; }
 }
+
+.hm-site-header .hm-header-source { display:none !important; }
+.hm-header-mobile .mobile-nav-item { min-width:0; white-space:nowrap; }
+@media (max-width:1099px) { .hm-header-mobile { display:grid !important; } }

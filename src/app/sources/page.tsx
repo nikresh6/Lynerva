@@ -1,3 +1,5 @@
+import { SourcesFullPreview } from "@/components/picks-visual-preview";
+import "../picks-home.css";
 import type { Metadata } from "next";
 import { unstable_cache } from "next/cache";
 import { SourceDashboard } from "@/components/source-dashboard";
@@ -14,6 +16,7 @@ export const dynamic = "force-dynamic";
 const cachedPerformance = unstable_cache(async (season: number) => ({ performance: await getProjectionSourcePerformance(season), generatedAt: new Date().toISOString() }), ["projection-source-summary-v2"], { revalidate: 120 });
 
 export default async function SourcesPage() {
+  if (process.env.NODE_ENV === "development" && process.env.HUDDLEMARK_VISUAL_PREVIEW === "1") return <SourcesFullPreview />;
   const now = new Date();
   const season = now.getUTCMonth() < 2
     ? now.getUTCFullYear() - 1

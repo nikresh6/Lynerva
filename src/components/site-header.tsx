@@ -5,8 +5,7 @@ import {
   Activity,
   BarChart3,
   Database,
-  Layers3,
-  Radio,
+  ChartNoAxesCombined,
   Trophy,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -20,16 +19,13 @@ import {
 
 const desktopLinks = [
   ["Home", "/", BarChart3],
-  ["Live", "/live", Radio],
-  ["Builder", "/builder", Layers3],
+  ["Analytics", "/analytics", ChartNoAxesCombined],
+  ["Auto Tracker", "/auto-tracker", Activity],
   ["Results", "/results", Trophy],
   ["Sources", "/sources", Database],
-  ["Tracker", "/tracker", Activity],
 ] as const;
 
-const mobileLinks = desktopLinks.filter(
-  ([, href]) => href !== "/sources",
-);
+const mobileLinks = desktopLinks;
 
 export function SiteHeader() {
   const pathname = usePathname();
@@ -45,8 +41,7 @@ export function SiteHeader() {
             className="hm-header-brand group inline-flex items-center gap-2.5 font-semibold"
           >
             <span className="relative grid size-7 place-items-center rounded-[9px] border bg-surface shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]">
-              <span className="absolute inset-[5px] rotate-45 rounded-[3px] border border-accent/45" />
-              <span className="size-1.5 rounded-full bg-accent shadow-[0_0_10px_var(--accent-glow)]" />
+              <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" className="text-accent"><path d="M5 27C1 17 14 2 27 5C31 15 18 30 5 27Z" fill="currentColor"/><path d="M10 22L22 10M11 15L17 21M15 11L21 17M8 19L13 24" stroke="var(--background)" strokeWidth="1.6" strokeLinecap="round"/></svg>
             </span>
             HUDDLEMARK
           </a>
@@ -80,6 +75,7 @@ export function SiteHeader() {
 
           <div className="hm-header-actions ml-auto flex shrink-0 items-center gap-1.5">
             <a
+              hidden
               href="/sources"
               aria-label="Projection sources"
               className={cn(
