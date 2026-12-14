@@ -7,7 +7,7 @@ import { BetLab, MarketTable } from "./market-table";
 import { BetContextInsights } from "./bet-context-insights";
 import { SubjectVisual } from "./subject-visual";
 import { usePlayerVisuals } from "./player-visuals";
-import { PreviewOnboarding, readPreviewPreferences } from "./preview-onboarding";
+import { readPreviewPreferences } from "./preview-onboarding";
 import type { PreviewPreferences } from "./preview-onboarding";
 
 // Illustrative presentation data only. Never passed to market APIs or persistence.
@@ -208,6 +208,7 @@ function SourcesPreview({ full = false }: { full?: boolean }) {
 
 export function PicksVisualPreview() {
   const [preferences,setPreferences]=useState<PreviewPreferences|null>(null);
+  useEffect(()=>{const frame=window.requestAnimationFrame(()=>setPreferences(readPreviewPreferences()));return()=>window.cancelAnimationFrame(frame);},[]);
   const [favoriteOnly,setFavoriteOnly]=useState(false);
   const [query, setQuery] = useState("");
   const [family, setFamily] = useState<MarketFamily | "all">("all");
@@ -222,7 +223,7 @@ export function PicksVisualPreview() {
         <div><div className="hm-home-kicker">NFL · Weekly overview</div><h1>This week</h1></div>
         <span className="hm-home-preview-label" role="status" title="All picks, results, tracker and source data are illustrative. No account or database is connected.">Sample preview</span>
       </div>
-      <PreviewOnboarding onPreferences={setPreferences}/>
+
       {preferences?.complete&&preferences.team&&<button className="hm-setup-link" type="button" aria-pressed={favoriteOnly} onClick={()=>setFavoriteOnly(v=>!v)}>{favoriteOnly?"Show all teams":"Focus on "+preferences.team}</button>}
       <div className="hm-home-grid">
         <div className="hm-home-picks">
