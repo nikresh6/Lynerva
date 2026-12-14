@@ -63,8 +63,8 @@ export function PicksVisualPreview() {
           <option value="receptions">Receptions</option>
         </select>
       </div>
-      <div className="text-xs text-muted">{rows.length} sample cards · Visual review only</div>
-      <MarketTable markets={rows} emptyMessage="No sample cards match your filters." visualPreview />
+      <div className="text-xs text-muted">{rows.length} sample props · Visual review only</div>
+      <MarketTable markets={rows} emptyMessage="No sample cards match your filters." visualPreview compact />
     </div>
   );
 }
