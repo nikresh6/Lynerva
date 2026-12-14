@@ -459,3 +459,45 @@ body:has(.hm-home-preview) header.sticky .score-ticker-item { background:transpa
 @media(min-width:850px){.hm-detail-page .hm-analytics-layout{grid-template-columns:minmax(230px,.65fr) minmax(0,1.65fr);gap:40px}}
 @media(max-width:600px){.hm-detail-page .hm-overview-panel{padding:12px 0}.hm-ledger-row{flex-wrap:wrap;gap:6px 12px}.hm-ledger-row>div{flex-basis:100%}.hm-ledger-row>strong:last-child{margin-left:auto}.hm-tracker-configuration{gap:14px}.hm-choice-bar{gap:2px}.hm-choice-bar button{padding:7px 8px}.hm-home-picks .filter-dock input{flex-basis:100%}}
 @media(prefers-reduced-motion:reduce){.hm-detail-page *,.hm-home-preview *{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}}
+
+/* Research navigation: separate index and detail on narrow viewports. */
+.hm-mobile-player-back{display:none}
+.hm-matchup-choice{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;padding:18px 4px;border-bottom:1px solid var(--hm-board-outline);text-align:left;transition:background .18s,color .18s}
+.hm-matchup-choice strong{display:block;font-size:21px;font-weight:680;letter-spacing:-.035em}
+.hm-matchup-choice small{display:block;color:var(--muted);margin-top:4px;font-size:12px}
+.hm-matchup-choice>span:last-child{font-size:26px;color:var(--hm-board-accent)}
+.hm-matchup-choice:hover{background:var(--hm-board-inset)}
+.hm-group-detail{max-width:900px}
+.hm-group-detail h2{font-size:clamp(28px,5vw,44px);font-weight:700;letter-spacing:-.045em;margin:14px 0 24px}
+.hm-group-detail h3{font-size:19px;font-weight:650;margin:24px 0 12px}
+.hm-group-back,.hm-mobile-player-back{min-height:44px;font-weight:650;color:var(--hm-board-accent);text-align:left}
+.hm-scenario-list{list-style:disc;padding-left:24px;line-height:1.8;color:var(--foreground)}
+.hm-result-expand{grid-column:1;grid-row:1;justify-self:start;min-width:32px;min-height:44px;color:var(--hm-board-accent);font-size:22px}
+.hm-results-journal-head{grid-template-columns:32px minmax(180px,2.4fr) minmax(45px,.55fr) minmax(50px,.6fr) minmax(55px,.6fr) minmax(76px,.7fr)}
+.hm-results-journal-head>span:first-child{grid-column:2}
+.hm-results-journal-row{grid-template-columns:32px minmax(180px,2.4fr) minmax(45px,.55fr) minmax(50px,.6fr) minmax(55px,.6fr) minmax(76px,.7fr)}
+.hm-results-journal-row>div{grid-column:2;grid-row:1}
+.hm-results-journal-row:not(.hm-result-expanded)>span:not(:last-child){visibility:hidden}
+.hm-detail-page .hm-tracker-days{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));width:100%;gap:2px}
+.hm-detail-page .hm-tracker-days button{font-size:clamp(10px,1.6vw,13px);min-height:44px}
+.hm-home-overview .hm-result-summary{padding-block:14px}
+.hm-slim-grade .score-ring{box-shadow:none}
+.hm-slim-grade .score-ring .text-lg{font-size:14px}
+.hm-player-chart-track i{background:var(--hm-board-accent)}
+@media(max-width:849px){
+ .hm-analytics-layout:not(.hm-mobile-detail-open)>.hm-player-detail{display:none}
+ .hm-analytics-layout.hm-mobile-detail-open>.hm-player-directory{display:none}
+ .hm-mobile-detail-controls{display:none!important}
+ .hm-mobile-player-back{display:block}
+ .hm-results-journal-row{grid-template-columns:32px minmax(0,1fr) minmax(68px,auto);gap:6px 10px;padding:9px 3px}
+ .hm-results-journal-row>div{grid-column:2;grid-row:1}
+ .hm-results-journal-row>span:last-child{grid-column:3;grid-row:1}
+ .hm-results-journal-row:not(.hm-result-expanded)>span:not(:last-child){display:none}
+ .hm-results-journal-row.hm-result-expanded>span:not(:last-child){grid-row:2;visibility:visible}
+}
+@media(prefers-reduced-motion:no-preference){
+ .hm-mobile-detail-open .hm-player-detail,.hm-group-detail{animation:hm-research-enter .28s cubic-bezier(.2,.75,.25,1) both}
+ .hm-player-chart-track i{animation:hm-chart-grow .55s cubic-bezier(.2,.75,.25,1) both;transform-origin:bottom}
+ @keyframes hm-research-enter{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}
+ @keyframes hm-chart-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+}
