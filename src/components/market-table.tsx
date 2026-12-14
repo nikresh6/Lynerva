@@ -1435,7 +1435,7 @@ export function MarketTable({
             <section className="hm-rail-section">
               <div className="hm-rail-eyebrow">Football research</div><h2>Matchups</h2><p>Games represented in the displayed research.</p>
               {Array.from(visibleGroups.reduce((map, { best }) => {
-                const game = displayContext(best);
+                const game = best.canonical?.matchup?.split("-").toSorted().join(" vs ") ?? displayContext(best);
                 map.set(game, (map.get(game) ?? 0) + 1);
                 return map;
               }, new Map<string, number>())).map(([game, count]) => (
@@ -1447,10 +1447,12 @@ export function MarketTable({
               {visibleGroups.slice(0, 6).map(({ key, best }) => {
                 const m = best.model.components;
                 const count = m?.projectionSourceCount;
+                const history = hitCount(best);
                 const context = m?.teammateContextNotes?.[0] || (m?.injuryRisk && m.injuryRisk !== "low" ? m.injuryStatus ?? "Availability risk flagged" : m?.roleShift && m.roleShift !== "stable" ? `Recent role shift: ${m.roleShift}` : null);
                 return <button type="button" className="hm-context-row" key={key} onClick={() => setSelected(best)}>
                   <strong>{best.canonical?.subject ?? displayMarketTitle(best)}</strong>
-                  <span>{context ?? (count === undefined ? "Projection coverage not supplied" : `${count} projection sources reported`)}</span>
+                  <span>{context ?? (history ? `${history.hits} of ${history.games} recent games met this line${visualPreview ? " (sample)" : ""}` : "No comparable recent history")}</span>
+                  {count !== undefined ? <span>{count} projection sources reported</span> : null}
                 </button>;
               })}
             </section>
