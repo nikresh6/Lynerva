@@ -250,8 +250,6 @@ function ResearchPage({ title, kicker, description, children }: {title:string; k
     {children}<p className="hm-home-disclaimer">Fictional presentation data only. No account activity, live trades, real player statistics or model changes.</p>
   </section>;
 }
-const totalWins = settled.filter(b=>b.won).length;
-const netUnits = settled.reduce((sum,b)=>sum+b.net,0);
 export function TrackerFullPreview(){
   const [minimum,setMinimum]=useState("70");
   const [stakeText,setStakeText]=useState("2.50");
@@ -284,15 +282,17 @@ export function ResultsFullPreview(){
   },[]);
   const gradeBets=settled.filter(b=>grade==="all"||bands.some(g=>String(g.min)===grade&&b.grade>=g.min&&b.grade<=g.max));
   const shown=gradeBets.filter(b=>outcome==="all"||(outcome==="hit"?b.won:!b.won)).sort((a,b)=>b.day-a.day||b.grade-a.grade);
-  const cumulative=[0,...Array.from({length:7},(_,day)=>settled.filter(b=>b.day<=day).reduce((sum,b)=>sum+b.net,0))];
+  const cumulative=[0,...Array.from({length:7},(_,day)=>gradeBets.filter(b=>b.day<=day).reduce((sum,b)=>sum+b.net,0))];
+  const selectedNet=gradeBets.reduce((sum,b)=>sum+b.net,0);
+  const selectedWins=gradeBets.filter(b=>b.won).length;
   const low=Math.min(0,...cumulative),high=Math.max(0,...cumulative),range=Math.max(.1,high-low);
-  const px=(i:number)=>8+i* (464/(cumulative.length-1));
-  const py=(v:number)=>12+(high-v)/range*88;
+  const px=(i:number)=>36+i*(428/(cumulative.length-1));
+  const py=(v:number)=>18+(high-v)/range*100;
   const line=cumulative.map((v,i)=>px(i)+","+py(v)).join(" ");
   return <ResearchPage title="Results" kicker="Weekly record" description="Every settled pick. See the outcome, not just the prediction.">
     <div className="hm-results-hero">
-      <div className="hm-results-total"><span className="hm-results-caption">Net result · This week</span><strong className={netUnits>=0?"hm-overview-accent":"hm-overview-negative"}>{units(netUnits)}</strong><span className="hm-results-caption">Before fees · 1 unit risked per pick</span><div className="hm-results-facts"><div><b>{Math.round(totalWins/settled.length*100)}%</b><span>Hit rate</span></div><div><b>{totalWins}–{settled.length-totalWins}</b><span>Win–loss</span></div><div><b>{settled.length}</b><span>Settled</span></div></div></div>
-      <div className="hm-results-curve"><svg viewBox="0 0 480 112" role="img" aria-label="Illustrative cumulative weekly net results"><line x1="8" x2="472" y1={py(0)} y2={py(0)} stroke="currentColor" strokeOpacity=".25" strokeDasharray="4 5"/><polyline points={line} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/><circle cx={px(7)} cy={py(netUnits)} r="4" fill="currentColor"/></svg><div className="hm-results-days"><span>Start of week</span><span>Sunday</span></div></div>
+      <div className="hm-results-total"><span className="hm-results-caption">Net result · Sample week {grade==="all"?"":" · "+(bands.find(b=>String(b.min)===grade)?.label??"")}</span><strong className={selectedNet>=0?"hm-overview-accent":"hm-overview-negative"}>{units(selectedNet)}</strong><span className="hm-results-caption">Before fees · 1 unit risked per pick</span><div className="hm-results-facts"><div><b>{gradeBets.length?Math.round(selectedWins/gradeBets.length*100)+"%":"N/A"}</b><span>Hit rate</span></div><div><b>{selectedWins}–{gradeBets.length-selectedWins}</b><span>Win–loss</span></div><div><b>{gradeBets.length}</b><span>Settled</span></div></div></div>
+      <div className="hm-results-curve"><h3 className="text-sm font-semibold text-foreground mb-3">Cumulative profit (units)</h3><svg viewBox="0 0 480 150" role="img" aria-label={"Illustrative cumulative weekly net results: "+units(selectedNet)}><line x1="36" x2="464" y1={py(0)} y2={py(0)} stroke="currentColor" strokeOpacity=".35" strokeDasharray="4 5"/><text x="30" y={py(0)+3} textAnchor="end" fontSize="10" fill="var(--muted)">0</text><polyline points={line} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>{cumulative.map((v,i)=><g key={i}><circle cx={px(i)} cy={py(v)} r="3" fill="currentColor"><title>{days[i]}: {units(v)}</title></circle><text x={px(i)} y="142" fontSize="10" textAnchor="middle" fill="var(--muted)">{days[i]}</text></g>)}</svg><div className="hm-results-days"><span>One unit per pick, before fees</span><span>{units(selectedNet)}</span></div></div>
     </div>
     <section className="hm-results-section"><div className="hm-results-section-heading"><h2>Performance by grade</h2><span>Select a grade to filter history</span></div>
       <div className="hm-results-band-head"><span>Grade</span><span>Hit rate</span><span>Record</span><span>Net return</span></div>
