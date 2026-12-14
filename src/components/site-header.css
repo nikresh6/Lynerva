@@ -37,3 +37,11 @@ html.hm-theme-changing::view-transition-new(root) { animation:hm-theme-reveal 52
 .hm-site-header .hm-header-source { display:none !important; }
 .hm-header-mobile .mobile-nav-item { min-width:0; white-space:nowrap; }
 @media (max-width:1099px) { .hm-header-mobile { display:grid !important; } }
+
+.hm-score-strip{width:100%;min-width:0;overflow:hidden;border-bottom:1px solid var(--border);background:var(--surface);padding-inline:clamp(10px,3vw,32px)}
+.hm-score-strip .score-ticker-responsive{width:100%;margin:0;padding:6px 0}
+.hm-site-header .hm-header-nav a[aria-current="page"]>span{display:block}
+.hm-site-header .hm-header-nav a[aria-current="page"]{color:var(--foreground)}
+.hm-account-actions a{white-space:nowrap}
+@media(max-width:600px){.hm-site-header .hm-header-row{gap:6px}.hm-header-brand{font-size:12px;gap:3px}.hm-account-actions{gap:4px}.hm-account-actions a{font-size:10px;padding:7px 5px}.hm-header-actions{gap:3px}}
+@media(max-width:365px){.hm-header-brand{font-size:11px}.hm-header-brand>span{width:20px}.hm-site-header .hm-header-row{gap:3px}.hm-account-actions a{padding-inline:4px}}
