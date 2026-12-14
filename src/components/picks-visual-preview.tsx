@@ -7,6 +7,8 @@ import { BetLab, MarketTable } from "./market-table";
 import { BetContextInsights } from "./bet-context-insights";
 import { SubjectVisual } from "./subject-visual";
 import { usePlayerVisuals } from "./player-visuals";
+import { PreviewOnboarding, readPreviewPreferences } from "./preview-onboarding";
+import type { PreviewPreferences } from "./preview-onboarding";
 
 // Illustrative presentation data only. Never passed to market APIs or persistence.
 const specimens = [
@@ -205,10 +207,13 @@ function SourcesPreview({ full = false }: { full?: boolean }) {
 }
 
 export function PicksVisualPreview() {
+  const [preferences,setPreferences]=useState<PreviewPreferences|null>(null);
+  const [favoriteOnly,setFavoriteOnly]=useState(false);
   const [query, setQuery] = useState("");
   const [family, setFamily] = useState<MarketFamily | "all">("all");
   const rows = sampleMarkets.filter(market =>
     (family === "all" || market.canonical?.family === family) &&
+    (!favoriteOnly || !preferences?.team || market.eventTitle.split("-").includes(preferences.team)) &&
     (market.marketTitle + " " + market.eventTitle).toLowerCase().includes(query.trim().toLowerCase())
   );
   return (
@@ -217,6 +222,8 @@ export function PicksVisualPreview() {
         <div><div className="hm-home-kicker">NFL · Weekly overview</div><h1>This week</h1></div>
         <span className="hm-home-preview-label" role="status" title="All picks, results, tracker and source data are illustrative. No account or database is connected.">Sample preview</span>
       </div>
+      <PreviewOnboarding onPreferences={setPreferences}/>
+      {preferences?.complete&&preferences.team&&<button className="hm-setup-link" type="button" aria-pressed={favoriteOnly} onClick={()=>setFavoriteOnly(v=>!v)}>{favoriteOnly?"Show all teams":"Focus on "+preferences.team}</button>}
       <div className="hm-home-grid">
         <div className="hm-home-picks">
           <div className="filter-dock premium-panel flex flex-wrap gap-2 rounded-2xl p-2.5">
@@ -248,6 +255,7 @@ const netUnits = settled.reduce((sum,b)=>sum+b.net,0);
 export function TrackerFullPreview(){
   const [minimum,setMinimum]=useState("70");
   const [stakeText,setStakeText]=useState("2.50");
+  useEffect(()=>{const id=window.requestAnimationFrame(()=>{const p=readPreviewPreferences();if(p.unit)setStakeText(p.unit);});return()=>window.cancelAnimationFrame(id);},[]);
   const [filter,setFilter]=useState("all");
   const stake=Number(stakeText);
   const valid=Number.isFinite(stake)&&stake>0&&stake<=100000;
@@ -338,10 +346,10 @@ export function AnalyticsFullPreview(){
   return <ResearchPage title="Analytics" kicker="Football intelligence" description="Explore player production, workload, teams and matchups independently of market prices.">
     <div className="hm-detail-tabs">{(["players","teams","matchups"] as const).map(t=><button type="button" key={t} aria-pressed={tab===t} onClick={()=>{setTab(t);setQuery("");setMobileDetail(false);setSelectedGroup(null);}}>{t[0].toUpperCase()+t.slice(1)}</button>)}</div>
     <div className={"hm-detail-controls"+(mobileDetail&&tab==="players"?" hm-mobile-detail-controls":"")}><input aria-label="Search analytics" placeholder={tab==="players"?"Search player or team":"Search "+tab} value={query} onChange={e=>setQuery(e.target.value)}/>{tab==="players"&&<ChoiceBar label="Statistic" value={family} options={marketChoices} onChange={v=>{setFamily(v);setSelected(null);setMobileDetail(false);}}/>}</div>
-    {tab==="players"?<div className={"hm-analytics-layout"+(mobileDetail?" hm-mobile-detail-open":"")}><section className="hm-overview-panel hm-player-directory"><div className="hm-overview-heading"><h2>{family==="all"?"Players":statLabels[family]+" leaders"}</h2><span className="hm-overview-tag">Sample roster</span></div>{filtered.map((m,i)=>{const name=m.canonical?.subject??"";return <button key={m.platformMarketId} type="button" className="hm-player-row" aria-pressed={active===m} onClick={()=>{setSelected(m);setMobileDetail(true);window.scrollTo({top:0,behavior:"instant"});}}><span className="text-xs text-muted">{i+1}</span><SubjectVisual market={m} visual={visuals[name]} size="md"/><span className="min-w-0"><strong>{name}</strong><small>{m.eventTitle.replace("-"," vs ")}</small></span><strong>{mean(m.model.evidence.recentValues??[]).toFixed(1)}</strong><span>›</span></button>})}{!filtered.length&&<p className="hm-overview-note">No sample players match.</p>}</section>
+    {tab==="players"?<div className={"hm-analytics-layout"+(mobileDetail?" hm-mobile-detail-open":"")}><section className="hm-overview-panel hm-player-directory"><div className="hm-overview-heading"><h2>{family==="all"?"Players":statLabels[family]+" leaders"}</h2><span className="hm-overview-tag">Sample roster</span></div>{filtered.map((m,i)=>{const name=m.canonical?.subject??"";return <button key={m.platformMarketId} type="button" className="hm-player-row" aria-pressed={active===m} onClick={()=>{setSelected(m);setMobileDetail(true);window.scrollTo({top:0,behavior:"auto"});}}><span className="text-xs text-muted">{i+1}</span><SubjectVisual market={m} visual={visuals[name]} size="md"/><span className="min-w-0"><strong>{name}</strong><small>{m.eventTitle.replace("-"," vs ")}</small></span><strong>{mean(m.model.evidence.recentValues??[]).toFixed(1)}</strong><span>›</span></button>})}{!filtered.length&&<p className="hm-overview-note">No sample players match.</p>}</section>
       {active&&<div className="hm-detail-stack hm-player-detail"><button className="hm-mobile-player-back" type="button" onClick={()=>setMobileDetail(false)}>‹ All players</button><section className="hm-overview-panel"><div className="hm-player-hero"><SubjectVisual key={active.platformMarketId} market={active} visual={visuals[active.canonical?.subject??""]} size="lg"/><div><p className="hm-picks-kicker">{active.eventTitle.replace("-"," vs ")}</p><h2>{active.canonical?.subject}</h2><p className="hm-overview-note">{statLabels[active.canonical?.family??""]} · sample game history</p></div></div><div className="hm-player-outlook"><strong>{avg.toFixed(1)}</strong><span>Average over {games.length} recorded games</span><p>{active.canonical?.subject} averaged {avg.toFixed(1)} {statLabels[active.canonical?.family??""]?.toLowerCase()} over the selected games. Market line: {active.canonical?.threshold}. Historical variation: {sd.toFixed(1)}. These are sample observations, not an adjusted projection.</p></div><div className="hm-overview-heading"><h2>Game performance</h2><div className="hm-detail-tabs compact">{[3,5].map(n=><button key={n} type="button" aria-pressed={windowSize===n} onClick={()=>setWindowSize(n)}>L{n}</button>)}</div></div><div className="hm-player-chart" aria-label="Sample game-by-game production">{games.map(g=><div key={g.week}><strong>{g.value}</strong><div className="hm-player-chart-track"><i style={{height:Math.max(3,g.value/max*100)+"%"}}/></div><small>W{g.week}</small><small>{g.opponent}</small></div>)}</div></section><BetContextInsights market={active} sample/><section className="hm-player-props"><h2>Available props</h2>{sampleMarkets.filter(m=>m.canonical?.subject===active.canonical?.subject).sort((a,b)=>(b.lynervaScore??0)-(a.lynervaScore??0)).map(m=><button key={m.platformMarketId} type="button" className="hm-ledger-row" onClick={()=>setLab(m)}><div><strong>{m.canonical?.subject}</strong><small>Over {m.canonical?.threshold} {statLabels[m.canonical?.family??""]?.toLowerCase()}</small></div><span>Grade {m.lynervaScore}</span><strong>Bet Lab ›</strong></button>)}</section></div>}
     </div>:<div className="hm-team-list">
-      {!selectedGroup ? groupNames.map(name=>{const members=sampleMarkets.filter(m=>tab==="teams"?m.eventTitle.split("-").includes(name):m.eventTitle===name);return <button className="hm-matchup-choice" type="button" key={name} onClick={()=>{setSelectedGroup(name);window.scrollTo({top:0,behavior:"instant"});}}><span><strong>{name.replace("-"," vs ")}</strong><small>{members.length} sample {members.length===1?"prop":"props"}</small></span><span aria-hidden="true">›</span></button>}) : <section className="hm-group-detail">
+      {!selectedGroup ? groupNames.map(name=>{const members=sampleMarkets.filter(m=>tab==="teams"?m.eventTitle.split("-").includes(name):m.eventTitle===name);return <button className="hm-matchup-choice" type="button" key={name} onClick={()=>{setSelectedGroup(name);window.scrollTo({top:0,behavior:"auto"});}}><span><strong>{name.replace("-"," vs ")}</strong><small>{members.length} sample {members.length===1?"prop":"props"}</small></span><span aria-hidden="true">›</span></button>}) : <section className="hm-group-detail">
         <button type="button" className="hm-group-back" onClick={()=>setSelectedGroup(null)}>‹ All {tab}</button><h2>{selectedGroup.replace("-"," vs ")}</h2>
         <h3>Featured props</h3>{sampleMarkets.filter(m=>tab==="teams"?m.eventTitle.split("-").includes(selectedGroup):m.eventTitle===selectedGroup).sort((a,b)=>(b.lynervaScore??0)-(a.lynervaScore??0)).map(m=><button className="hm-player-row" type="button" key={m.platformMarketId} onClick={()=>setLab(m)}><SubjectVisual market={m} visual={visuals[m.canonical?.subject??""]} size="sm"/><span><strong>{m.canonical?.subject}</strong><small>{statLabels[m.canonical?.family??""]} · {m.canonical?.threshold}</small></span><strong>{m.lynervaScore??"N/A"}</strong><span>›</span></button>)}
         <h3>Game-day context</h3><ul className="hm-scenario-list"><li>Confirm starting lineups and injury availability.</li><li>Review workload changes, defensive matchups and weather when available.</li><li>Recheck the market before kickoff.</li></ul><p className="hm-overview-note">These are research checkpoints, not verified game-specific findings. Live context is not connected.</p>
