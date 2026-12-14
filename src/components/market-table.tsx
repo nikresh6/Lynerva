@@ -1327,12 +1327,14 @@ export function MarketTable({
   resultsStarKeys = new Set<string>(),
   resultsOnly = false,
   visualPreview = false,
+  compact = false,
 }: {
   markets: MarketOpportunity[];
   emptyMessage?: string;
   resultsStarKeys?: ReadonlySet<string>;
   resultsOnly?: boolean;
   visualPreview?: boolean;
+  compact?: boolean;
 }) {
   const [selected, setSelected] = useState<MarketOpportunity | null>(null);
   const [alternateGroup, setAlternateGroup] = useState<{ key: string; lines: MarketOpportunity[] } | null>(null);
@@ -1396,7 +1398,65 @@ export function MarketTable({
 
   return (
     <>
-      <div className="hm-board-grid grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      {compact ? (
+        <div className="hm-research-layout">
+          <section className="hm-feed" aria-label="Ranked pregame research">
+            <div className="hm-feed-heading"><h2>Ranked picks</h2><span>{visibleGroups.length} {visualPreview ? "sample entries" : "groups shown"}</span></div>
+            <div className="hm-feed-labels" aria-hidden="true"><span>Player / prop</span><span>Price</span><span>Model</span><span>Grade</span><span /></div>
+            {visibleGroups.map(({ key, lines, best: market }) => {
+              const canonical = market.canonical;
+              const subject = canonical?.subject || displayMarketTitle(market);
+              const label = canonical ? FAMILY_LABEL[canonical.family] ?? titleCase(canonical.family) : null;
+              const starred = resultsStarKeys.has(resultsPickKey({ platform: market.platform, platformMarketId: market.platformMarketId, platformOutcomeId: market.platformOutcomeId, side: market.recommendedSide }));
+              const risk = market.model.components?.injuryRisk;
+              const edge = market.edgeBps === null ? null : market.edgeBps / 100;
+              return (
+                <article key={key} className="hm-slim-row">
+                  <button type="button" className="hm-slim-main" onClick={() => setSelected(market)} aria-label={`Open Bet Lab for ${displayMarketTitle(market)}, grade ${market.lynervaScore ?? "unavailable"}`}>
+                    <div className="hm-slim-player">
+                      <div className="hm-slim-portrait"><SubjectVisual market={market} visual={visuals[subject]} size="lg" /></div>
+                      <div className="min-w-0">
+                        <div className="hm-slim-name">{starred ? <Star className="mr-1 inline size-3 fill-current text-amber-500" aria-label="Results candidate" /> : null}{subject}</div>
+                        <div className="hm-slim-match">{displayContext(market)}{risk && risk !== "low" ? <span className="text-warning"> · Injury risk</span> : null}</div>
+                        <div className="hm-slim-prop">{canonical ? <>{displayPickSide(market)}{canonical.threshold !== null ? ` ${canonical.threshold}` : ""} {label}</> : displayPickSide(market)}</div>
+                      </div>
+                    </div>
+                    <div className="hm-slim-number"><span>Price</span><strong>{market.executablePriceBps === null ? "N/A" : market.platform === "kalshi" ? `${(market.executablePriceBps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}¢` : formatPercent(market.executablePriceBps)}</strong></div>
+                    <div className="hm-slim-number"><span>Model</span><strong>{formatPercent(market.recommendedProbabilityBps)}</strong>{edge !== null ? <small className={edge > 0 ? "hm-edge-positive" : edge < 0 ? "text-negative" : "text-muted"}>{edge > 0 ? "+" : ""}{edge.toFixed(1)}pp</small> : null}</div>
+                    <div className="hm-slim-grade"><ScoreRing score={market.lynervaScore} size={44} /><span>Grade</span></div>
+                    <span className="hm-slim-open" aria-hidden="true">›</span>
+                  </button>
+                  {lines.length > 1 ? <button type="button" className="hm-slim-alternates" onClick={() => setAlternateGroup({ key, lines: lines.slice(1) })}>{lines.length - 1} alternate {lines.length === 2 ? "line" : "lines"} <ChevronDown size={12} /></button> : null}
+                </article>
+              );
+            })}
+          </section>
+          <aside className="hm-research-rail" aria-label="Football context">
+            <section className="hm-rail-section">
+              <div className="hm-rail-eyebrow">Football research</div><h2>Matchups</h2><p>Games represented in the displayed research.</p>
+              {Array.from(visibleGroups.reduce((map, { best }) => {
+                const game = displayContext(best);
+                map.set(game, (map.get(game) ?? 0) + 1);
+                return map;
+              }, new Map<string, number>())).map(([game, count]) => (
+                <div className="hm-rail-match" key={game}><strong>{game}</strong><span>{count} {count === 1 ? "prop" : "props"}</span></div>
+              ))}
+            </section>
+            <section className="hm-rail-section">
+              <div className="hm-rail-eyebrow">Evidence</div><h2>Context to review</h2><p>Reported availability, role changes and projection coverage.</p>
+              {visibleGroups.slice(0, 6).map(({ key, best }) => {
+                const m = best.model.components;
+                const count = m?.projectionSourceCount;
+                const context = m?.teammateContextNotes?.[0] || (m?.injuryRisk && m.injuryRisk !== "low" ? m.injuryStatus ?? "Availability risk flagged" : m?.roleShift && m.roleShift !== "stable" ? `Recent role shift: ${m.roleShift}` : null);
+                return <button type="button" className="hm-context-row" key={key} onClick={() => setSelected(best)}>
+                  <strong>{best.canonical?.subject ?? displayMarketTitle(best)}</strong>
+                  <span>{context ?? (count === undefined ? "Projection coverage not supplied" : `${count} projection sources reported`)}</span>
+                </button>;
+              })}
+            </section>
+          </aside>
+        </div>
+      ) : <div className="hm-board-grid grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {visibleGroups.map(({ key, lines, best: market }, index) => {
           const rate = hitRate(market);
           const profit = profitOn100(market);
@@ -1511,7 +1571,7 @@ export function MarketTable({
             </div>
           );
         })}
-      </div>
+      </div>}
 
       {alternateGroup ? (
         <div className="fixed inset-0 z-[65] grid place-items-center p-4 sm:p-6" role="dialog" aria-modal="true" aria-label="Alternate lines">
