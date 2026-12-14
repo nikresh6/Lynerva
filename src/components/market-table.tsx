@@ -1115,7 +1115,7 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
   );
 }
 
-export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose: () => void }) {
+export function BetLab({ market, onClose, visualPreview = false }: { market: MarketOpportunity; onClose: () => void; visualPreview?: boolean }) {
   const title = displayMarketTitle(market);
   const subject = market.canonical?.subject ?? "";
   const visuals = usePlayerVisuals(subject ? [subject] : []);
@@ -1184,6 +1184,7 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
         </div>
 
         <div className="space-y-4 p-5 sm:p-7">
+          {visualPreview ? <p className="rounded-xl border border-warning/30 bg-warning-bg p-3 text-xs text-warning">Illustrative values only. Tracking and market links are disabled in the visual preview.</p> : null}
           {market.scoreMovement && Math.abs(market.scoreMovement.delta) >= 2 ? (
             <section className="rounded-2xl border bg-background p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1292,7 +1293,7 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
 
           <ModelInputs market={market} />
           <PastPerformance market={market} />
-          <WeatherCard key={market.platformMarketId} market={market} />
+          {!visualPreview ? <WeatherCard key={market.platformMarketId} market={market} /> : null}
 
           <section className="rounded-2xl border bg-background p-4">
             <h3 className="text-sm font-semibold">Bet details</h3>
@@ -1304,12 +1305,12 @@ export function BetLab({ market, onClose }: { market: MarketOpportunity; onClose
             </div>
           </section>
 
-          <div className="flex flex-wrap gap-2">
+          {!visualPreview ? <div className="flex flex-wrap gap-2">
             <button type="button" onClick={track} className="primary-action rounded-lg px-4 py-2.5 text-xs font-semibold">Track this bet</button>
             <a href={market.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border px-4 py-2.5 text-xs font-semibold">
               Open on {titleCase(market.platform)} <ExternalLink size={12} />
             </a>
-          </div>
+          </div> : null}
 
           <p className="text-[10px] leading-4 text-faint">
             Pick Score ranks opportunities; it is not the chance that the bet wins. Weather loads separately so it does not slow the main board.
@@ -1325,11 +1326,13 @@ export function MarketTable({
   emptyMessage = "No NFL markets match these filters.",
   resultsStarKeys = new Set<string>(),
   resultsOnly = false,
+  visualPreview = false,
 }: {
   markets: MarketOpportunity[];
   emptyMessage?: string;
   resultsStarKeys?: ReadonlySet<string>;
   resultsOnly?: boolean;
+  visualPreview?: boolean;
 }) {
   const [selected, setSelected] = useState<MarketOpportunity | null>(null);
   const [alternateGroup, setAlternateGroup] = useState<{ key: string; lines: MarketOpportunity[] } | null>(null);
@@ -1424,7 +1427,7 @@ export function MarketTable({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <PlatformMark platform={market.platform} />
+                      {visualPreview ? <span className="text-[10px] font-semibold uppercase text-warning">Sample</span> : <PlatformMark platform={market.platform} />}
                       <span className="opportunity-label rounded-full px-2 py-0.5 text-[9px] font-semibold">
                         {scoreLabel(market.lynervaScore)}
                       </span>
@@ -1556,7 +1559,7 @@ export function MarketTable({
         </div>
       ) : null}
 
-      {selected ? <BetLab market={selected} onClose={() => setSelected(null)} /> : null}
+      {selected ? <BetLab market={selected} onClose={() => setSelected(null)} visualPreview={visualPreview} /> : null}
     </>
   );
 }
