@@ -718,3 +718,8 @@ body:has(.hm-picks) header.sticky{background:var(--surface);border-color:var(--b
 .hm-stored-chart{overflow-x:auto;align-items:stretch;scrollbar-width:thin}
 .hm-stored-chart>div{min-width:34px;align-content:end}
 @media(max-width:600px){.hm-ranked-player .hm-stored-portrait{width:42px;height:42px}}
+
+.hm-stored-chart .hm-signed-track{position:relative;display:block;overflow:hidden}
+.hm-stored-chart .hm-signed-track i{position:absolute;left:0;width:100%;border-radius:3px}
+.hm-chart-zero{position:absolute;left:0;right:0;border-top:1px solid var(--border-strong);z-index:1;pointer-events:none}
+body:has(.hm-home-preview) .hm-site-header .hm-header-nav a[aria-current="page"]>span{display:block}
