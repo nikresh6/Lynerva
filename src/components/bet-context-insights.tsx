@@ -79,17 +79,17 @@ export function BetContextInsights({ market, sample = false }: { market: MarketO
   if(personnel.length) insights.unshift({title:"Personnel and teammate changes",icon:Users,summary:personnel[0],detail:sample?"Fictional personnel scenario only.":personnel.slice(1,3).join(" · ") || "Existing model context; observed relationships do not establish causation."});
   const modelContext = components?.contextAdjustmentBps;
   const showAdjustment = !sample && valid(modelContext);
-  return <section className="rounded-2xl border bg-background p-4" aria-label="Context engine">
-    <header className="mb-4 flex items-start justify-between gap-3"><div><p className="text-[10px] font-semibold uppercase tracking-widest text-accent">Football intelligence</p><h3 className="mt-1 text-lg font-semibold tracking-tight">Context engine</h3><p className="mt-1 text-[11px] leading-5 text-muted">{sample?"Sample evidence only. No real injury or lineup information is implied.":"Observed evidence and existing model inputs. Research notes do not create new forecast adjustments."}</p></div></header>
+  return <section className="border-b py-5" aria-label="Context engine">
+    <header className="mb-4 flex items-start justify-between gap-3"><div><h3 className="mt-1 text-lg font-semibold tracking-tight">Context engine</h3><p className="mt-1 text-[11px] leading-5 text-muted">{sample?"Sample evidence only. No real injury or lineup information is implied.":"Observed evidence and existing model inputs. Research notes do not create new forecast adjustments."}</p></div></header>
     <div className="space-y-2.5">
-      {insights.map(item=>{const Icon=item.icon;return <article className="rounded-xl border bg-surface p-3.5" key={item.title}>
-        <div className="flex items-center gap-2.5"><span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent-bg text-accent"><Icon size={16}/></span><h4 className="text-sm font-semibold">{item.title}</h4></div>
-        <p className="mt-2 text-xs leading-5">{item.summary}</p>
+      {insights.map(item=>{const Icon=item.icon;return <article className="border-t py-3.5" key={item.title}>
+        <div className="flex items-center gap-2.5"><span className="text-muted shrink-0"><Icon size={16}/></span><h4 className="text-sm font-semibold">{item.title}</h4></div>
+        <p className="mt-2 text-sm leading-6">{item.summary}</p>
         {item.values&&item.values.every(v=>v.value>=0)&&<ContextComparison values={item.values}/>}
-        <p className="mt-2 text-[10px] leading-4 text-muted">{item.detail}</p>
+        <p className="mt-2 text-xs leading-5 text-muted">{item.detail}</p>
       </article>;})}
-      {showAdjustment&&<article className="rounded-xl border bg-surface p-3.5"><h4 className="text-xs font-semibold">Recorded model adjustment</h4><p className="mt-1 text-lg font-semibold tabular">{modelContext>0?"+":""}{(modelContext/100).toFixed(2)}pp</p><p className="text-[10px] leading-4 text-muted">Existing model probability adjustment on its native side. No additional adjustment is calculated by these notes.</p></article>}
-      <div className="rounded-xl border bg-surface p-3.5"><h4 className="text-xs font-semibold">Coverage</h4><div className="mt-2 space-y-2 text-[11px] text-muted">
+      {showAdjustment&&<article className="border-t py-3.5"><h4 className="text-xs font-semibold">Forecast adjustment</h4><p className="mt-1 text-lg font-semibold tabular">{modelContext>0?"+":""}{(modelContext/100).toFixed(2)}pp</p><p className="text-[10px] leading-4 text-muted">Existing model probability adjustment on its native side. No additional adjustment is calculated by these notes.</p></article>}
+      <div className="border-t py-3.5"><h4 className="text-xs font-semibold">Evidence still missing</h4><div className="mt-2 space-y-2 text-[11px] text-muted">
         {!injury&&<p className="flex items-center gap-2"><HeartPulse size={13}/> Player availability not verified</p>}
         {!personnel.length&&<p className="flex items-center gap-2"><Users size={13}/> Teammate availability not verified</p>}
         {contextNeeds.map(label=><p key={label} className="flex items-center gap-2"><Users size={13}/> {label}: dedicated evidence not connected</p>)}
