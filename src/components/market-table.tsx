@@ -996,14 +996,10 @@ function ModelInputs({ market }: { market: MarketOpportunity }) {
                   : `After applying the stat distribution, that maps to about a ${formatPercent(consensusChance)} chance for this side.`}
               </p>
               {sources.length ? (
-                <p className="mt-1 text-[10px] leading-5 text-faint">
-                  {sources
-                    .map(
-                      (source) =>
-                        `${sourceLabel(source.source)} ${source.value.toFixed(2)}`,
-                    )
-                    .join(" · ")}
-                </p>
+                <div className="mt-3 border-t">
+                  {sources.map(source=><div key={source.source} className="flex items-center justify-between gap-3 border-b py-2 text-sm"><span>{sourceLabel(source.source)}</span><strong className="tabular">{source.value.toFixed(1)}</strong></div>)}
+                  <p className="mt-2 text-xs text-muted">Individual provider weights are not supplied in this market record.</p>
+                </div>
               ) : null}
               {missingProjectionSources.length ? (
                 <p className="mt-1 text-[9px] leading-4 text-faint">
@@ -1248,7 +1244,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
                 value={edgeBps === null ? "—" : `${edgeBps >= 0 ? "+" : ""}${(edgeBps / 100).toFixed(1)}pp`}
                 emphasis
               />
-              <Metric label="Historical hit rate" value={hitRate(market) === null ? "n/a" : `${hitRate(market)}%`} />
+              <Metric label="History-based estimate" value={hitRate(market) === null ? "n/a" : `${hitRate(market)}%`} />
               <Metric label="$100 profit" value={profit === null ? "—" : `${profit.toFixed(0)}`} />
             </div>
             <div className="mt-3 text-[10px] text-faint">
