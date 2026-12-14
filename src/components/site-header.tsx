@@ -20,9 +20,9 @@ import {
 const desktopLinks = [
   ["Home", "/", BarChart3],
   ["Analytics", "/analytics", ChartNoAxesCombined],
-  ["Auto Tracker", "/auto-tracker", Activity],
   ["Results", "/results", Trophy],
   ["Sources", "/sources", Database],
+  ["Auto Tracker", "/auto-tracker", Activity],
 ] as const;
 
 const mobileLinks = desktopLinks;
@@ -40,7 +40,7 @@ export function SiteHeader() {
             href="/"
             className="hm-header-brand group inline-flex items-center gap-2.5 font-semibold"
           >
-            <span className="relative grid size-7 place-items-center rounded-[9px] border bg-surface shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]">
+            <span className="relative grid size-7 place-items-center">
               <svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true" className="text-accent"><path d="M5 27C1 17 14 2 27 5C31 15 18 30 5 27Z" fill="currentColor"/><path d="M10 22L22 10M11 15L17 21M15 11L21 17M8 19L13 24" stroke="var(--background)" strokeWidth="1.6" strokeLinecap="round"/></svg>
             </span>
             HUDDLEMARK
@@ -60,7 +60,7 @@ export function SiteHeader() {
                   className={cn(
                     "relative rounded-lg px-3 py-1.5 text-[13px] transition-colors",
                     active
-                      ? "bg-accent-bg text-accent"
+                      ? "text-foreground font-semibold"
                       : "text-muted hover:bg-surface hover:text-foreground",
                   )}
                 >
