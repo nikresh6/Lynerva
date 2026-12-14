@@ -1,4 +1,5 @@
 import { MarketExplorer } from "@/components/market-explorer";
+import { PicksVisualPreview } from "@/components/picks-visual-preview";
 import "./picks-home.css";
 
 export default function MarketsPage() {
@@ -11,9 +12,9 @@ export default function MarketsPage() {
           Explore ranked player props, compare market prices with Huddlemark estimates, and open Bet Lab for the evidence.
         </p>
       </header>
-      <MarketExplorer
+      {process.env.NODE_ENV === "development" && process.env.HUDDLEMARK_VISUAL_PREVIEW === "1" ? <PicksVisualPreview /> : <MarketExplorer
         emptyMessage="No positive-edge NFL player props are available in the current snapshot."
-      />
+      />}
     </section>
   );
 }
