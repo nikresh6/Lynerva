@@ -8,6 +8,7 @@ import { ACTIVE_PROJECTION_SOURCES } from "@/lib/model/source-weighting";
 import { cn, formatPercent, relativeTime, titleCase } from "@/lib/utils";
 import { PlatformMark } from "./platform-mark";
 import { SubjectVisual } from "./subject-visual";
+import { BetContextInsights } from "./bet-context-insights";
 import { usePlayerVisuals } from "./player-visuals";
 
 const FAMILY_LABEL: Record<string, string> = {
@@ -1217,7 +1218,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
             </section>
           ) : null}
 
-          <LiveCheckpoint market={market} />
+          {!visualPreview && market.isLive ? <LiveCheckpoint market={market} /> : null}
           <InjuryRiskCard market={market} />
 
           <section className="rounded-2xl border bg-background p-4">
@@ -1291,6 +1292,7 @@ export function BetLab({ market, onClose, visualPreview = false }: { market: Mar
             </div>
           </section>
 
+          <BetContextInsights market={market} sample={visualPreview} />
           <ModelInputs market={market} />
           <PastPerformance market={market} />
           {!visualPreview ? <WeatherCard key={market.platformMarketId} market={market} /> : null}
