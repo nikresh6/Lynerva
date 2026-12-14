@@ -1437,9 +1437,9 @@ export function MarketTable({
                         <div className="hm-slim-prop">{canonical ? <>{displayPickSide(market)}{canonical.threshold !== null ? ` ${canonical.threshold}` : ""} {label}</> : displayPickSide(market)}</div>
                       </div>
                     </div>
-                    <div className="hm-slim-number"><span>Price</span><strong>{market.executablePriceBps === null ? "N/A" : market.platform === "kalshi" ? `${(market.executablePriceBps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })}¢` : formatPercent(market.executablePriceBps)}</strong></div>
+                    <div className="hm-slim-number"><span>Market</span><strong>{market.executablePriceBps === null ? "N/A" : formatPercent(market.executablePriceBps)}</strong></div>
                     <div className="hm-slim-number"><span>Model</span><strong>{formatPercent(market.recommendedProbabilityBps)}</strong>{edge !== null ? <small className={edge > 0 ? "hm-edge-positive" : edge < 0 ? "text-negative" : "text-muted"}>{edge > 0 ? "+" : ""}{edge.toFixed(1)}pp</small> : null}</div>
-                    <div className="hm-slim-grade"><strong className="text-lg font-semibold tabular">{market.lynervaScore ?? "N/A"}</strong><span>Grade</span></div>
+                    <div className="hm-slim-grade"><ScoreRing score={market.lynervaScore} size={42}/><span>Grade</span></div>
                     <span className="hm-slim-open" aria-hidden="true">›</span>
                   </button>
                   {lines.length > 1 ? <button type="button" className="hm-slim-alternates" onClick={() => setAlternateGroup({ key, lines: lines.slice(1) })}>{lines.length - 1} alternate {lines.length === 2 ? "line" : "lines"} <ChevronDown size={12} /></button> : null}
