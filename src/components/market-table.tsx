@@ -250,8 +250,8 @@ function ScoreMovementBadge({
 function Metric({ label, value, emphasis }: { label: string; value: string; emphasis?: boolean }) {
   return (
     <div className="min-w-0">
-      <div className="text-[10px] font-semibold uppercase leading-4 tracking-[0.05em] text-faint">{label}</div>
-      <div className={cn("mt-1.5 text-[15px] font-semibold tabular leading-none", emphasis ? "text-positive" : "")}>{value}</div>
+      <div className="text-[10px] font-semibold uppercase leading-4 tracking-[0.035em] text-muted">{label}</div>
+      <div className={cn("mt-1.5 text-[19px] font-bold tabular leading-none tracking-[-0.025em]", emphasis ? "text-positive" : "")}>{value}</div>
     </div>
   );
 }
@@ -1384,7 +1384,7 @@ export function MarketTable({
 
   if (!groups.length) {
     return (
-      <div className="premium-panel rounded-2xl px-6 py-16 text-center">
+      <div className="premium-panel rounded-2xl px-5 py-8 text-center sm:py-10">
         <p className="font-medium">{emptyMessage}</p>
         <p className="mt-1 text-xs text-muted">Try another filter or check back when markets move.</p>
       </div>
@@ -1393,7 +1393,7 @@ export function MarketTable({
 
   return (
     <>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
         {visibleGroups.map(({ key, lines, best: market }, index) => {
           const rate = hitRate(market);
           const profit = profitOn100(market);
@@ -1413,11 +1413,12 @@ export function MarketTable({
                 onClick={() => setSelected(market)}
                 className="flex w-full flex-1 flex-col p-4 text-left sm:p-5"
               >
-                <div className="flex items-start gap-4 sm:min-h-[116px]">
+                <div className="flex items-start gap-3 sm:gap-4">
                   <div className="relative">
                     <SubjectVisual
                       market={market}
                       visual={visuals[market.canonical?.subject ?? ""]}
+                      size="lg"
                     />
                     <span className="rank-badge absolute -left-1.5 -top-1.5 grid size-5 place-items-center rounded-full text-[9px] font-bold">{index + 1}</span>
                   </div>
@@ -1449,7 +1450,7 @@ export function MarketTable({
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-2 line-clamp-2 text-[15px] font-semibold leading-6">
+                    <div className="mt-2 break-words text-[16px] font-bold leading-snug tracking-[-0.025em] sm:text-[18px]">
                       {resultsStarKeys.has(resultsPickKey({
                         platform: market.platform,
                         platformMarketId: market.platformMarketId,
@@ -1467,24 +1468,25 @@ export function MarketTable({
                       <span className="mr-1.5 text-positive">{displayPickSide(market)}</span>
                       {displayMarketTitle(market)}
                     </div>
-                    <div className="mt-1 text-[11px] text-faint">{displayContext(market)}</div>
+                    <div className="mt-1.5 text-xs font-medium text-muted">{displayContext(market)}</div>
                   </div>
                   <div className="flex shrink-0 flex-col items-center">
-                    <ScoreRing score={market.lynervaScore} />
+                    <ScoreRing score={market.lynervaScore} size={52} />
+                    <span className="mt-1 text-[10px] font-medium text-muted">Grade</span>
                     <ScoreMovementBadge market={market} compact />
                   </div>
                 </div>
 
-                <div className="metric-strip mt-4 grid grid-cols-2 gap-x-5 gap-y-3 rounded-xl border border-transparent bg-background p-3.5 sm:grid-cols-4 sm:gap-3">
+                <div className="metric-strip mt-5 grid grid-cols-2 gap-x-4 gap-y-4 rounded-xl border bg-background p-3.5 lg:grid-cols-4 lg:gap-x-2">
                   <Metric label="Market" value={formatPercent(market.executablePriceBps)} />
                   <Metric label="Model" value={formatPercent(market.recommendedProbabilityBps)} emphasis />
                   <Metric label="Role-adjusted" value={rate === null ? "n/a" : `${rate}%`} />
                   <Metric label="$100 profit" value={profit === null ? "—" : `$${profit.toFixed(0)}`} />
                 </div>
 
-                <div className="mt-auto flex items-center justify-between gap-3 pt-3.5 text-[10px] text-muted">
+                <div className="mt-auto flex items-center justify-between gap-3 pt-4 text-xs text-muted">
                   <span>{americanOdds(market.executablePriceBps)} equivalent</span>
-                  <span className="inline-flex items-center gap-1 font-medium text-foreground/80">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-accent">
                     <FlaskConical size={11} />
                     Bet Lab
                   </span>
