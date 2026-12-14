@@ -1,0 +1,61 @@
+/* Homepage-only presentation. Existing markets, scores, filters and images are unchanged. */
+.hm-picks {
+  --hm-board-accent: #315e24;
+  --hm-board-outline: #d8ded5;
+  --hm-board-panel: #fff;
+  --hm-board-inset: #f2f5f0;
+}
+.dark .hm-picks {
+  --hm-board-accent: #c4ed83;
+  --hm-board-outline: #343a32;
+  --hm-board-panel: #151915;
+  --hm-board-inset: #0f130f;
+}
+.hm-picks-intro { margin-bottom: 24px; }
+.hm-picks-intro h1 { font-size: clamp(32px, 4vw, 46px); line-height: 1.06; letter-spacing: -.055em; font-weight: 750; }
+.hm-picks-intro p { color: var(--muted); }
+.hm-picks-kicker { color: var(--hm-board-accent); font-size: 11px; font-weight: 750; letter-spacing: .15em; text-transform: uppercase; }
+.hm-picks .filter-dock { border-color: var(--hm-board-outline); background: var(--hm-board-panel); border-radius: 14px; box-shadow: none; }
+.hm-picks .filter-dock input, .hm-picks .filter-dock select, .hm-picks .filter-dock button { min-height: 44px; }
+.hm-picks .feed-pill { box-shadow: none; font-size: 11px; }
+.hm-picks .hm-board-grid { grid-template-columns: minmax(0,1fr); gap: 14px; }
+.hm-picks .pick-card {
+  border-radius: 18px;
+  background: var(--hm-board-panel);
+  border-color: var(--hm-board-outline);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 5%);
+}
+.hm-picks .pick-card-good { border-color: color-mix(in srgb, var(--positive) 40%, var(--hm-board-outline)); }
+.hm-picks .hm-pick-content { padding: 18px; }
+.hm-picks .hm-pick-identity { min-height: 0; gap: 14px; align-items: flex-start; }
+.hm-picks .hm-pick-portrait { width: 64px; height: 64px; }
+.hm-picks .hm-pick-title { display: block; font-size: 18px; font-weight: 700; letter-spacing: -.025em; line-height: 1.35; overflow-wrap: anywhere; }
+.hm-picks .hm-pick-matchup { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.hm-picks .hm-pick-grade { display: block; margin-top: 4px; color: var(--muted); font-size: 10px; font-weight: 600; }
+.hm-picks .hm-pick-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); border: 1px solid var(--hm-board-outline); background: var(--hm-board-inset); padding: 14px; gap: 16px; }
+.hm-picks .hm-pick-metrics > div > div:first-child { color: var(--muted); font-size: 10px; letter-spacing: .035em; }
+.hm-picks .hm-pick-metrics > div > div:last-child { font-size: 19px; font-weight: 750; letter-spacing: -.025em; }
+.hm-picks .hm-pick-footer { font-size: 12px; }
+.hm-picks .hm-pick-lab { color: var(--hm-board-accent); font-weight: 700; }
+.hm-picks .hm-board-empty { padding: 32px 18px; }
+.hm-picks .pick-card > div:last-child > button { min-height: 44px; }
+@media (min-width: 768px) {
+  .hm-picks .hm-board-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (min-width: 1100px) {
+  .hm-picks .hm-pick-metrics { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
+}
+@media (min-width: 1536px) {
+  .hm-picks .hm-board-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 420px) {
+  .hm-picks .hm-pick-content { padding: 14px; }
+  .hm-picks .hm-pick-identity { gap: 10px; }
+  .hm-picks .hm-pick-portrait { width: 52px; height: 52px; }
+  .hm-picks .hm-pick-title { font-size: 16px; }
+  .hm-picks .hm-pick-metrics { gap: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hm-picks .pick-card, .hm-picks .score-ring, .hm-picks .pick-card::before { animation: none; transition: none; }
+  .hm-picks .pick-card:hover { transform: none; }
+}
