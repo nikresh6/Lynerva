@@ -1,0 +1,58 @@
+name: Huddlemark independent forecast collector
+on:
+  schedule:
+    # Chicago mornings, far enough ahead of kickoff to tolerate ordinary scheduler delays.
+    - cron: '17 15 * * 2-6'
+    - cron: '43 14 * * 0,1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: huddlemark-independent-research
+  cancel-in-progress: false
+jobs:
+  forecast:
+    if: github.repository == 'nikresh6/Lynerva'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check end date and database configuration
+        id: gate
+        env:
+          DATABASE_URL: ${{ secrets.HUDDLEMARK_WORKER_DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          if [ "$(date -u +%F)" \> "2027-01-12" ]; then
+            echo "The current model supports regular-season forecasting only."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          test -n "$DATABASE_URL" || { echo "Set HUDDLEMARK_WORKER_DATABASE_URL in repository Actions secrets."; exit 1; }
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - name: Checkout versioned independent worker
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: 9ecedee47ac293cf1113e6d6b9945c8cd9320f78
+          persist-credentials: false
+      - name: Verify and unpack independent worker source
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          cat worker-source.tar.gz.part-* > worker-source.tar.gz
+          sha256sum -c worker-source.sha256
+          tar -xzf worker-source.tar.gz
+      - name: Setup Node
+        if: steps.gate.outputs.enabled == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install worker dependencies
+        if: steps.gate.outputs.enabled == 'true'
+        run: npm ci --no-audit --no-fund
+      - name: Collect, freeze and settle independent forecasts
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          DATABASE_URL: ${{ secrets.HUDDLEMARK_WORKER_DATABASE_URL }}
+        run: bash worker-deployment/independent-run.sh
