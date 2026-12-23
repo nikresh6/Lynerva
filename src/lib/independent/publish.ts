@@ -56,9 +56,9 @@ export type WeekForecasts = {
 const r = (v: number, d = 3) => Math.round(v * 10 ** d) / 10 ** d;
 
 /** Compact distribution: tails under 1e-5 trimmed, five decimals. Enough for any whole-number threshold. */
-export function compact(d: Pmf) {
-  const t = trim(d, 1e-5);
-  return { offset: t.offset, p: t.p.map((x) => r(x, 5)) };
+export function compact(d: Pmf, places = 5) {
+  const t = trim(d, 10 ** -places);
+  return { offset: t.offset, p: t.p.map((x) => r(x, places)) };
 }
 
 export function summarizeStat(stat: Counting, model: ModelName, d: Pmf): StatForecast {

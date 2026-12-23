@@ -14,7 +14,7 @@ import { forecastBlocked, type Personnel } from "@/lib/independent/personnel";
 import { personnelFor, readPlayerReport } from "@/lib/independent/player-report";
 import { LINEAGE, type WeekForecasts } from "@/lib/independent/publish";
 import { fetchDeskMarkets, fetchDeskTickers } from "@/lib/kalshi/desk";
-import { captureIntervalMs, shouldSnapshot, type QuoteMark } from "@/lib/markets/capture";
+import { capturePolicy, shouldSnapshot, type QuoteMark } from "@/lib/markets/capture";
 import { buildBoard, type GameMass } from "./board";
 import { gameIndex, settlementOf, toContract, type ScheduledGame } from "./contracts";
 import { priceable } from "./eligible";
@@ -91,9 +91,9 @@ async function saveQuotes(sql: Sql, contracts: readonly Contract[], now: Date) {
     WHERE listing_id = ANY(${listings.map((l) => l.id)}) ORDER BY listing_id, captured_at DESC`)
     .map((r) => [r.listing_id, { capturedAt: new Date(r.captured_at), yesBidBps: r.y, yesAskBps: r.ya, noBidBps: r.n, noAskBps: r.na } satisfies QuoteMark]));
   const due = contracts.flatMap((c) => {
-    const every = captureIntervalMs(new Date(c.kickoff), now), id = listingId(c.ticker);
+    const policy = capturePolicy(new Date(c.kickoff), now), id = listingId(c.ticker);
     const quote = { yesBidBps: c.yesBid, yesAskBps: c.yesAsk, noBidBps: c.noBid, noAskBps: c.noAsk };
-    if (every === null || !shouldSnapshot(last.get(id), quote, every, now)) return [];
+    if (!policy || !shouldSnapshot(last.get(id), quote, policy.every, now, policy.move)) return [];
     return [{ id: `${id}_${now.getTime()}`, listing_id: id, captured_at: now, yes_bid_bps: c.yesBid, yes_ask_bps: c.yesAsk, no_bid_bps: c.noBid, no_ask_bps: c.noAsk }];
   });
   for (let i = 0; i < due.length; i += 500) await sql`INSERT INTO market_price_snapshots ${sql(due.slice(i, i + 500))} ON CONFLICT DO NOTHING`;

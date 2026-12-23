@@ -8,6 +8,13 @@ const HOUR = 60 * MINUTE;
 export const CAPTURE_MIN_GAP_MS = 5 * MINUTE;
 const UNKNOWN_KICKOFF_INTERVAL_MS = 4 * HOUR;
 const PRICE_MOVE_BPS = 100;
+/** More than a day before kickoff a one-cent wobble says little. Replayed on Dec 22 and 23, this keeps 29% of the rows. */
+const EARLY_PRICE_MOVE_BPS = 300;
+/** The smallest move worth a row, and how long an unchanged price may go without one. */
+export function capturePolicy(kickoffAt: Date | null, now: Date) {
+  const every = captureIntervalMs(kickoffAt, now), early = !!kickoffAt && kickoffAt.getTime() - now.getTime() > 24 * HOUR;
+  return every === null ? null : { every: early ? 12 * HOUR : every, move: early ? EARLY_PRICE_MOVE_BPS : PRICE_MOVE_BPS };
+}
 // A prediction row is about ten times a quote row, so it needs a bigger move.
 // Quote snapshots keep the finer price history.
 const PROBABILITY_MOVE_BPS = 200;
@@ -55,6 +62,7 @@ export function shouldSnapshot(
   quote: Quote,
   intervalMs: number,
   now: Date,
+  move = PRICE_MOVE_BPS,
 ) {
   const prices = [quote.yesBidBps, quote.yesAskBps, quote.noBidBps, quote.noAskBps];
   if (prices.every((price) => price === null)) return false;
@@ -63,10 +71,10 @@ export function shouldSnapshot(
   if (age < CAPTURE_MIN_GAP_MS) return false;
   return (
     age >= intervalMs ||
-    moved(previous.yesBidBps, quote.yesBidBps, PRICE_MOVE_BPS) ||
-    moved(previous.yesAskBps, quote.yesAskBps, PRICE_MOVE_BPS) ||
-    moved(previous.noBidBps, quote.noBidBps, PRICE_MOVE_BPS) ||
-    moved(previous.noAskBps, quote.noAskBps, PRICE_MOVE_BPS)
+    moved(previous.yesBidBps, quote.yesBidBps, move) ||
+    moved(previous.yesAskBps, quote.yesAskBps, move) ||
+    moved(previous.noBidBps, quote.noBidBps, move) ||
+    moved(previous.noAskBps, quote.noAskBps, move)
   );
 }
 

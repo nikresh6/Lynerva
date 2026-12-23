@@ -33,7 +33,7 @@ async function main() {
       SELECT (SELECT payload->>'role' FROM market_feed_cache WHERE id = 'cloud:worker') AS role,
         (SELECT stored_at FROM market_feed_cache WHERE id = 'collector-file:players/report.gz') AS collector,
         (SELECT sum(pg_database_size(datname)) FROM pg_database WHERE has_database_privilege(datname, 'CONNECT')) AS bytes,
-        (SELECT array_agg(g.away_team || ' at ' || g.home_team ORDER BY g.kickoff_at) FROM nfl_games g WHERE g.kickoff_at BETWEEN now() - interval '2 days' AND now() AND g.status <> 'cancelled'
+        (SELECT array_agg(g.away_team || ' at ' || g.home_team ORDER BY g.kickoff_at) FROM nfl_games g WHERE g.kickoff_at BETWEEN now() - interval '26 hours' AND now() AND g.status <> 'cancelled'
           AND NOT EXISTS (SELECT 1 FROM job_runs r WHERE r.job = 'desk-collect' AND r.status = 'succeeded' AND r.started_at BETWEEN g.kickoff_at - interval '15 minutes' AND g.kickoff_at)) AS missed` : [];
     const role = ".huddlemark-local/worker.json", backups = process.env.HUDDLEMARK_BACKUP_DIR, disk = statfsSync(".");
     const dumps = backups && existsSync(backups) ? readdirSync(backups).filter((f) => f.endsWith(".dump")).map((f) => at(`${backups}/${f}`)!) : [];

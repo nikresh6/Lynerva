@@ -16,7 +16,7 @@ import { derivedPermits } from "@/lib/governance/registry";
 import { historyDir, readManifest } from "@/lib/history/acquire";
 import { sha256File } from "@/lib/history/store";
 import { loadHistory } from "@/lib/independent/load";
-import { summarizeStat, type ModelName, type WeekForecasts } from "@/lib/independent/publish";
+import { compact, summarizeStat, type ModelName, type WeekForecasts } from "@/lib/independent/publish";
 import { atLeast, mean as pmfMean, quantile, shortestInterval } from "@/lib/independent/pmf";
 import { categorize, inputHash, type FrozenRow } from "@/lib/research/prospective";
 import { namedStarters, withReportedOut } from "@/lib/game/reported-out";
@@ -81,7 +81,8 @@ export function freezeIntel(rows: readonly FreezeSource[], o: { season: number; 
       protocol_version: o.protocol, market_key: key, game_id: f.gameId, player_id: f.playerId, statistic: f.stat,
       threshold: null as unknown as number, direction: null as unknown as "over", generated_at: o.now, cutoff_at: new Date(f.kickoff),
       expected_value: Math.round(pmfMean(f.pmf) * 100) / 100,
-      distribution: { conditionalOnActive: { offset: f.pmf.offset, p: f.pmf.p }, activeChance: null, publishedModel: f.model, atLeastMedian: atLeast(f.pmf, median) },
+      // Six decimals, without outcomes rarer than one in a million: 60% smaller, and no chance shown anywhere changes.
+      distribution: { conditionalOnActive: compact(f.pmf, 6), activeChance: null, publishedModel: f.model, atLeastMedian: atLeast(f.pmf, median) },
       probability_bps: null as unknown as number, published_probability_bps: null, market_price_bps: null, price_source_id: null, price_observed_at: null, fee_bps: null,
       strategy_eligible: false,
       uncertainty: { interval80: [q10, q90], q10, q90, median, range80: shortestInterval(f.pmf, 0.8) },

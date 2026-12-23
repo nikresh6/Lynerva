@@ -4,6 +4,7 @@
  * scores. Also recomputes the season so far with the same frozen method, labeled as recomputed, never as frozen.
  * Reads no network and no market data.
  */
+import { versionRecord, type VersionRecord } from "@/lib/results/versions";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -128,6 +129,8 @@ export async function settleGames(sql: Sql, games: readonly { gameId: string; ho
 export type Ledger = {
   models: { model: string; frozen: number; settled: number; inactive: number; weeks: number[] }[];
   /** Game predictions frozen before kickoff and settled from stored scores. */
+  /** How each version of the player model did against the one before it (src/lib/results/versions.ts). */
+  versions?: VersionRecord;
   games: { issued?:string; gameId: string; week: number; home: string; away: string; homeWin: number; margin: number; total: number; homeScore: number; awayScore: number }[];
 };
 
@@ -151,6 +154,7 @@ export async function buildLedger(sql: Sql, season: number): Promise<Ledger> {
       JOIN t ON t.game_id = m.game_id AND t.generated_at=m.generated_at AND t.generated_at<t.cutoff_at AND m.generated_at<m.cutoff_at LEFT JOIN prospective_outcomes ot ON ot.market_key = t.market_key AND ot.status = 'final'
     WHERE ot.actual_value IS NOT NULL AND m.context->>'season' = ${String(season)} ORDER BY week, m.cutoff_at`;
   return {
+    versions: await versionRecord(sql, season),
     models: models.map((m) => ({ model: m.model, frozen: m.frozen, settled: m.settled, inactive: m.inactive, weeks: (m.weeks ?? []).filter((w) => w !== null).sort((a, b) => a - b) })),
     games: games.map((g) => {
       const total = Number(g.tot);
