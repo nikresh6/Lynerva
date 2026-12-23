@@ -2,9 +2,11 @@
  * DuckDB for local analytical work only (scripts and research). Never imported by pages: the app serves
  * stored artifacts. In-memory by default; the Parquet files on disk are the durable store.
  */
-import { DuckDBInstance, type DuckDBConnection } from "@duckdb/node-api";
+import type { DuckDBConnection } from "@duckdb/node-api";
 
 export async function duck(): Promise<DuckDBConnection> {
+  // Loaded here, not at the top: a web host lists the jobs on its status page but does not carry the engine.
+  const { DuckDBInstance } = await import("@duckdb/node-api");
   const instance = await DuckDBInstance.create(":memory:", { threads: "4" });
   return instance.connect();
 }

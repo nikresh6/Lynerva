@@ -29,6 +29,8 @@ export function authOptions({ db, baseURL, trustedOrigins, secret, mailer, produ
     database: drizzleAdapter(db, { provider: "pg", schema }),
     verification: { storeIdentifier: "hashed" as const },
     emailAndPassword: {
+      // The owner's locked host has one account and takes no new ones.
+      disableSignUp: process.env.HUDDLEMARK_LOCKED === "1",
       enabled: true,
       minPasswordLength: 10,
       maxPasswordLength: 128,

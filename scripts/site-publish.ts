@@ -113,11 +113,14 @@ async function main() {
     }
 
     // The site keeps what it read until it is told, so its database can sleep between publishes.
-    const [set] = CLOUD ? await local<{ site: string | null; secret: string | null }[]>`SELECT payload->>'site' AS site, payload->>'secret' AS secret FROM market_feed_cache WHERE id = 'config:publish'` : [];
+    const [set] = CLOUD ? await local<{ site: string | null; secret: string | null; also: string | null }[]>`SELECT payload->>'site' AS site, payload->>'secret' AS secret, payload->>'also' AS also FROM market_feed_cache WHERE id = 'config:publish'` : [];
     const site = CLOUD ? set?.site : process.env.HUDDLEMARK_PUBLISH_SITE, secret = CLOUD ? set?.secret : process.env.HUDDLEMARK_PUBLISH_SECRET;
     if (!site || !secret) { await remember(false); console.log("The site was not told, so its pages can stay a day behind. Set HUDDLEMARK_PUBLISH_SITE and HUDDLEMARK_PUBLISH_SECRET."); return; }
     const onlyKickoff = !plan.send.length && !before.pending, now = new Date().toISOString();
-    const answer = await fetch(new URL(`/api/revalidate${onlyKickoff ? "?after=kickoff" : ""}`, site), { method: "POST", headers: { Authorization: `Bearer ${secret}` }, redirect: "error", signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    const tell = (to: string) => fetch(new URL(`/api/revalidate${onlyKickoff ? "?after=kickoff" : ""}`, to), { method: "POST", headers: { Authorization: `Bearer ${secret}` }, redirect: "error", signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    // The owner's site reads the private database itself. It only needs to drop its kept pages, and a day later it would anyway.
+    const [answer, second] = await Promise.all([tell(site), set?.also ? tell(set.also) : null]);
+    if (set?.also && !second?.ok) console.log(`The private site did not answer (${second?.status ?? "no connection"}).`);
     // A site that did not answer is told again on the next run. The data is already there.
     await remember(answer?.ok ? false : !onlyKickoff, answer?.ok ? now : before.told, answer?.ok && !onlyKickoff ? [...limit.recent, now] : limit.recent);
     console.log(answer?.ok ? (onlyKickoff ? "A game started. The site is rebuilding its game lists." : "The site is rebuilding its pages.") : `The site did not answer (${answer?.status ?? "no connection"}). It will be told again next time.`);
