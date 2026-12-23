@@ -2,7 +2,7 @@ name: Huddlemark cloud run
 on:
   schedule:
     # Eight chances a day (UTC). Each run does only what is due, so a late or skipped one is made up by the next.
-    - cron: '23 1,5,12 * * *'
+    - cron: '27 1,5,12 * * *'
     - cron: '41 14,16,17,19,21 * * *'
   workflow_dispatch:
   push:
