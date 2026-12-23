@@ -1,0 +1,9 @@
+{
+ "since": 2021,
+ "teamGames": 3164,
+ "inside": 0.772,
+ "below": 0.117,
+ "above": 0.111,
+ "averageWidth": 20.996,
+ "note": "Backtest. Each season is projected from a fit on earlier seasons."
+}

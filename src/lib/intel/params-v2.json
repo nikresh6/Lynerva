@@ -1,0 +1,578 @@
+{
+ "model": "independent-v2",
+ "protocol": "independent-protocol-v2",
+ "fittedOn": "2019 week 4 to 2024",
+ "createdAt": "2026-12-17T04:38:58.676Z",
+ "spec": {
+  "name": "I2",
+  "volume": {
+   "targets": {
+    "decay": 1,
+    "k": 4,
+    "opp": 0.5,
+    "home": 0,
+    "size": 40
+   },
+   "carries": {
+    "decay": 2,
+    "k": 4,
+    "opp": 0.75,
+    "home": 0,
+    "size": 30
+   },
+   "attempts": {
+    "decay": 1,
+    "k": 4,
+    "opp": 0.5,
+    "home": 0,
+    "size": 40
+   }
+  },
+  "share": {
+   "receiving:WR": {
+    "decay": 1,
+    "k": 8,
+    "prior": 0.07334591854859697,
+    "conc": 40
+   },
+   "receiving:TE": {
+    "decay": 1,
+    "k": 4,
+    "prior": 0.11538965077079175,
+    "conc": 40
+   },
+   "receiving:RB": {
+    "decay": 1,
+    "k": 8,
+    "prior": 0.06647443749597061,
+    "conc": 40
+   },
+   "rushing:RB": {
+    "decay": 0,
+    "k": 8,
+    "prior": 0.15369197336785648,
+    "conc": 10
+   },
+   "rushing:QB": {
+    "decay": 0,
+    "k": 8,
+    "prior": 0.053868278938718005,
+    "conc": 20
+   },
+   "passing:QB": {
+    "decay": 0,
+    "k": 2,
+    "prior": 0.41074862637362636,
+    "conc": 5
+   }
+  },
+  "rates": {
+   "catch:WR": {
+    "decay": 7,
+    "k": 40,
+    "prior": 0.6333761362484371,
+    "conc": 100,
+    "opp": 0.5
+   },
+   "recTd:WR": {
+    "decay": 7,
+    "k": 200,
+    "prior": 0.04844050957996823,
+    "conc": 100000,
+    "opp": 0.25
+   },
+   "catch:TE": {
+    "decay": 7,
+    "k": 80,
+    "prior": 0.6956932822767457,
+    "conc": 100,
+    "opp": 0.25
+   },
+   "recTd:TE": {
+    "decay": 7,
+    "k": 100,
+    "prior": 0.053231220157897226,
+    "conc": 200,
+    "opp": 0
+   },
+   "catch:RB": {
+    "decay": 7,
+    "k": 160,
+    "prior": 0.773937163279458,
+    "conc": 50,
+    "opp": 0.25
+   },
+   "recTd:RB": {
+    "decay": 7,
+    "k": 100,
+    "prior": 0.029818104230010134,
+    "conc": 100,
+    "opp": 0.5
+   },
+   "rushTd:RB": {
+    "decay": 3,
+    "k": 200,
+    "prior": 0.03148267926174396,
+    "conc": 100000,
+    "opp": 0.25
+   },
+   "rushTd:QB": {
+    "decay": 7,
+    "k": 100,
+    "prior": 0.04339653481529912,
+    "conc": 100000,
+    "opp": 0.25
+   },
+   "cmp:QB": {
+    "decay": 7,
+    "k": 160,
+    "prior": 0.6480361173814898,
+    "conc": 200,
+    "opp": 0.5
+   },
+   "passTd:QB": {
+    "decay": 7,
+    "k": 200,
+    "prior": 0.04015349887133183,
+    "conc": 100000,
+    "opp": 0.25
+   },
+   "int:QB": {
+    "decay": 8,
+    "k": 800,
+    "prior": 0.024587910709806874,
+    "conc": 2000,
+    "opp": 0.25
+   }
+  },
+  "yards": {
+   "recYds:WR": {
+    "decay": 7,
+    "k": 20,
+    "prior": 12.643743164296957,
+    "shape": 2,
+    "shift": 3,
+    "opp": 0.5
+   },
+   "recYds:TE": {
+    "decay": 7,
+    "k": 40,
+    "prior": 10.487428649089427,
+    "shape": 3,
+    "shift": 4,
+    "opp": 0.25
+   },
+   "recYds:RB": {
+    "decay": 7,
+    "k": 80,
+    "prior": 7.4661244744641255,
+    "shape": 3,
+    "shift": 6,
+    "opp": 0.25
+   },
+   "rushYds:RB": {
+    "decay": 7,
+    "k": 160,
+    "prior": 4.3058016576164615,
+    "shape": 2,
+    "shift": 4,
+    "opp": 0.5
+   },
+   "rushYds:QB": {
+    "decay": 7,
+    "k": 5,
+    "prior": 4.4669009480222295,
+    "shape": 2,
+    "shift": 4,
+    "opp": 0.25
+   },
+   "passYds:QB": {
+    "decay": 4,
+    "k": 160,
+    "prior": 11.03052962395306,
+    "shape": 1.6,
+    "shift": 2,
+    "opp": 0.5
+   }
+  },
+  "opponent": true,
+  "redistribute": false
+ },
+ "baselines": {
+  "prior": {
+   "targets:WR": 3.988006199043191,
+   "receptions:WR": 2.525907957684792,
+   "receivingYards:WR": 31.950542416279227,
+   "receivingTds:WR": 0.19318105248972442,
+   "targets:TE": 2.50390625,
+   "receptions:TE": 1.7419507575757576,
+   "receivingYards:TE": 18.27746212121212,
+   "receivingTds:TE": 0.13328598484848486,
+   "targets:RB": 1.966743600503567,
+   "receptions:RB": 1.5221359630717584,
+   "receivingYards:RB": 11.432752832563995,
+   "receivingTds:RB": 0.058749475451112046,
+   "carries:RB": 6.877107685941864,
+   "rushingYards:RB": 29.647253542981275,
+   "rushingTds:RB": 0.2165097755249819,
+   "carries:QB": 2.40913565662532,
+   "rushingYards:QB": 10.916518999803111,
+   "rushingTds:QB": 0.11616459933057688,
+   "attempts:QB": 23.228851083663482,
+   "completions:QB": 15.053134467490096,
+   "passingYards:QB": 166.04544395245864,
+   "passingTds:QB": 1.0363551619669076,
+   "interceptions:QB": 0.519226287578653
+  },
+  "size": {
+   "targets:WR": {
+    "seasonAverage": 5,
+    "lastThree": 3,
+    "recency": 5,
+    "recencyPrior": 5,
+    "recencyPriorOpponent": 5
+   },
+   "receptions:WR": {
+    "seasonAverage": 5,
+    "lastThree": 3,
+    "recency": 5,
+    "recencyPrior": 5,
+    "recencyPriorOpponent": 5
+   },
+   "receivingYards:WR": {
+    "seasonAverage": 0.3,
+    "lastThree": 0.3,
+    "recency": 0.3,
+    "recencyPrior": 0.5,
+    "recencyPriorOpponent": 0.5
+   },
+   "receivingTds:WR": {
+    "seasonAverage": 1,
+    "lastThree": 0.5,
+    "recency": 8,
+    "recencyPrior": 20,
+    "recencyPriorOpponent": 8
+   },
+   "targets:TE": {
+    "seasonAverage": 5,
+    "lastThree": 3,
+    "recency": 5,
+    "recencyPrior": 5,
+    "recencyPriorOpponent": 5
+   },
+   "receptions:TE": {
+    "seasonAverage": 5,
+    "lastThree": 3,
+    "recency": 5,
+    "recencyPrior": 5,
+    "recencyPriorOpponent": 5
+   },
+   "receivingYards:TE": {
+    "seasonAverage": 0.3,
+    "lastThree": 0.3,
+    "recency": 0.3,
+    "recencyPrior": 0.3,
+    "recencyPriorOpponent": 0.3
+   },
+   "receivingTds:TE": {
+    "seasonAverage": 0.75,
+    "lastThree": 0.3,
+    "recency": 3,
+    "recencyPrior": 5,
+    "recencyPriorOpponent": 3
+   },
+   "targets:RB": {
+    "seasonAverage": 3,
+    "lastThree": 2,
+    "recency": 3,
+    "recencyPrior": 3,
+    "recencyPriorOpponent": 3
+   },
+   "receptions:RB": {
+    "seasonAverage": 2,
+    "lastThree": 2,
+    "recency": 3,
+    "recencyPrior": 3,
+    "recencyPriorOpponent": 3
+   },
+   "receivingYards:RB": {
+    "seasonAverage": 0.3,
+    "lastThree": 0.3,
+    "recency": 0.3,
+    "recencyPrior": 0.3,
+    "recencyPriorOpponent": 0.3
+   },
+   "receivingTds:RB": {
+    "seasonAverage": 0.3,
+    "lastThree": 0.3,
+    "recency": 0.75,
+    "recencyPrior": 2,
+    "recencyPriorOpponent": 1
+   },
+   "carries:RB": {
+    "seasonAverage": 1.5,
+    "lastThree": 1.5,
+    "recency": 2,
+    "recencyPrior": 2,
+    "recencyPriorOpponent": 2
+   },
+   "rushingYards:RB": {
+    "seasonAverage": 0.3,
+    "lastThree": 0.3,
+    "recency": 0.5,
+    "recencyPrior": 0.5,
+    "recencyPriorOpponent": 0.5
+   },
+   "rushingTds:RB": {
+    "seasonAverage": 1.5,
+    "lastThree": 0.75,
+    "recency": 5,
+    "recencyPrior": 8,
+    "recencyPriorOpponent": 5
+   },
+   "carries:QB": {
+    "seasonAverage": 1.5,
+    "lastThree": 1.5,
+    "recency": 2,
+    "recencyPrior": 2,
+    "recencyPriorOpponent": 2
+   },
+   "rushingYards:QB": {
+    "seasonAverage": 0.3,
+    "lastThree": 0.3,
+    "recency": 0.3,
+    "recencyPrior": 0.3,
+    "recencyPriorOpponent": 0.3
+   },
+   "rushingTds:QB": {
+    "seasonAverage": 0.75,
+    "lastThree": 0.5,
+    "recency": 3,
+    "recencyPrior": 5,
+    "recencyPriorOpponent": 1.5
+   },
+   "attempts:QB": {
+    "seasonAverage": 0.5,
+    "lastThree": 0.5,
+    "recency": 0.75,
+    "recencyPrior": 0.75,
+    "recencyPriorOpponent": 0.75
+   },
+   "completions:QB": {
+    "seasonAverage": 0.75,
+    "lastThree": 0.75,
+    "recency": 1,
+    "recencyPrior": 1,
+    "recencyPriorOpponent": 1
+   },
+   "passingYards:QB": {
+    "seasonAverage": 0.3,
+    "lastThree": 0.3,
+    "recency": 0.5,
+    "recencyPrior": 0.5,
+    "recencyPriorOpponent": 0.5
+   },
+   "passingTds:QB": {
+    "seasonAverage": 13,
+    "lastThree": 8,
+    "recency": 10000,
+    "recencyPrior": 10000,
+    "recencyPriorOpponent": 40
+   },
+   "interceptions:QB": {
+    "seasonAverage": 1,
+    "lastThree": 0.75,
+    "recency": 1.5,
+    "recencyPrior": 2,
+    "recencyPriorOpponent": 2
+   }
+  },
+  "decay": {
+   "targets:WR:recency": 1,
+   "targets:WR": 1,
+   "receptions:WR:recency": 1,
+   "receptions:WR": 1,
+   "receivingYards:WR:recency": 3,
+   "receivingYards:WR": 1,
+   "receivingTds:WR:recency": 7,
+   "receivingTds:WR": 7,
+   "targets:TE:recency": 1,
+   "targets:TE": 1,
+   "receptions:TE:recency": 2,
+   "receptions:TE": 1,
+   "receivingYards:TE:recency": 3,
+   "receivingYards:TE": 1,
+   "receivingTds:TE:recency": 8,
+   "receivingTds:TE": 7,
+   "targets:RB:recency": 1,
+   "targets:RB": 1,
+   "receptions:RB:recency": 2,
+   "receptions:RB": 1,
+   "receivingYards:RB:recency": 6,
+   "receivingYards:RB": 2,
+   "receivingTds:RB:recency": 8,
+   "receivingTds:RB": 7,
+   "carries:RB:recency": 1,
+   "carries:RB": 1,
+   "rushingYards:RB:recency": 3,
+   "rushingYards:RB": 2,
+   "rushingTds:RB:recency": 7,
+   "rushingTds:RB": 6,
+   "carries:QB:recency": 1,
+   "carries:QB": 0,
+   "rushingYards:QB:recency": 4,
+   "rushingYards:QB": 2,
+   "rushingTds:QB:recency": 7,
+   "rushingTds:QB": 7,
+   "attempts:QB:recency": 0,
+   "attempts:QB": 0,
+   "completions:QB:recency": 0,
+   "completions:QB": 0,
+   "passingYards:QB:recency": 0,
+   "passingYards:QB": 0,
+   "passingTds:QB:recency": 2,
+   "passingTds:QB": 1,
+   "interceptions:QB:recency": 7,
+   "interceptions:QB": 3
+  },
+  "k": {
+   "targets:WR": 0.5,
+   "receptions:WR": 0.5,
+   "receivingYards:WR": 0.5,
+   "receivingTds:WR": 4,
+   "targets:TE": 0.5,
+   "receptions:TE": 0.5,
+   "receivingYards:TE": 0.5,
+   "receivingTds:TE": 8,
+   "targets:RB": 0.5,
+   "receptions:RB": 0.5,
+   "receivingYards:RB": 1,
+   "receivingTds:RB": 8,
+   "carries:RB": 0.5,
+   "rushingYards:RB": 0.5,
+   "rushingTds:RB": 2,
+   "carries:QB": 0.5,
+   "rushingYards:QB": 0.5,
+   "rushingTds:QB": 4,
+   "attempts:QB": 0.5,
+   "completions:QB": 0.5,
+   "passingYards:QB": 0.5,
+   "passingTds:QB": 0.5,
+   "interceptions:QB": 8
+  }
+ },
+ "positionLeague": {
+  "QB": {
+   "attempts": 33.8923275306254,
+   "completions": 21.890393294648614,
+   "passingYards": 240.8745970341715,
+   "passingTds": 1.4922630560928434,
+   "interceptions": 0.7724049000644745,
+   "carries": 4.154094132817537,
+   "rushingYards": 18.272727272727273,
+   "rushingTds": 0.19793681495809157,
+   "targets": 0.04061895551257253,
+   "receptions": 0.031914893617021274,
+   "receivingYards": 0.2491940683430045,
+   "receivingTds": 0.00548033526756931
+  },
+  "RB": {
+   "attempts": 0.011283043197936816,
+   "completions": 0.006447453255963894,
+   "passingYards": 0.06028368794326241,
+   "passingTds": 0.0025789813023855577,
+   "interceptions": 0.0012894906511927789,
+   "carries": 21.78368794326241,
+   "rushingYards": 93.63475177304964,
+   "rushingTds": 0.6850419084461637,
+   "targets": 6.209219858156028,
+   "receptions": 4.809477756286267,
+   "receivingYards": 35.91295938104449,
+   "receivingTds": 0.18633139909735655
+  },
+  "WR": {
+   "attempts": 0.04223081882656351,
+   "completions": 0.02256608639587363,
+   "passingYards": 0.44842037395228884,
+   "passingTds": 0.007414571244358479,
+   "interceptions": 0.002256608639587363,
+   "carries": 0.8098001289490652,
+   "rushingYards": 4.763700838168924,
+   "rushingTds": 0.036105738233397806,
+   "targets": 19.361702127659573,
+   "receptions": 12.261121856866538,
+   "receivingYards": 154.81560283687944,
+   "receivingTds": 0.9348807221147647
+  },
+  "TE": {
+   "attempts": 0.009026434558349452,
+   "completions": 0.0051579626047711154,
+   "passingYards": 0.08736299161831076,
+   "passingTds": 0.0003223726627981947,
+   "interceptions": 0.0003223726627981947,
+   "carries": 0.08704061895551257,
+   "rushingYards": 0.3578336557059961,
+   "rushingTds": 0.0070921985815602835,
+   "targets": 6.928755641521599,
+   "receptions": 4.815602836879433,
+   "receivingYards": 50.497743391360416,
+   "receivingTds": 0.36879432624113473
+  }
+ },
+ "v2": {
+  "exit": {
+   "starter": {
+    "pi": 0.03,
+    "mean": 0.05,
+    "conc": 2,
+    "concScale": 0.5
+   },
+   "next": {
+    "pi": 0.35,
+    "mean": 0.02,
+    "conc": 2,
+    "concScale": 0.5
+   },
+   "backup": {
+    "pi": 0.5,
+    "mean": 0.1,
+    "conc": 0.5,
+    "concScale": 0.5
+   },
+   "nextShare": 0.95
+  },
+  "script": {
+   "targets": 0.002,
+   "carries": 0,
+   "attempts": 0.002
+  },
+  "neutral": {
+   "targets": 0,
+   "carries": 0.25
+  },
+  "td": {
+   "rec": 0.125,
+   "rush": 0
+  },
+  "adot": 0,
+  "league": {
+   "ezPerTarget": 0.06549658218251742,
+   "inside5PerCarry": 0.05827048896657559,
+   "airPerTarget": 7.880431721047304
+  }
+ },
+ "published": {
+  "carries": "C0",
+  "rushingYards": "C0",
+  "rushingTds": "C0",
+  "attempts": "C1",
+  "completions": "C1",
+  "passingYards": "C1",
+  "passingTds": "C2",
+  "interceptions": "C1",
+  "targets": "C0",
+  "receptions": "C0",
+  "receivingYards": "C0",
+  "receivingTds": "C2"
+ }
+}

@@ -1,0 +1,997 @@
+import { notQuarantined } from "@/lib/quarantine";
+import "server-only";
+
+import { sql } from "drizzle-orm";
+import { gzipSync, gunzipSync } from "node:zlib";
+import { getDb } from "@/db";
+import { acquireJobLease } from "@/lib/background/job-lease";
+
+import { fetchKalshiNflMarkets } from "@/lib/kalshi";
+import { estimateMarket } from "@/lib/model";
+import { blendConditionalWithDnpFairValueBps } from "@/lib/model/injury-availability";
+import { getActiveNflSlateGames, type LiveNflGame } from "@/lib/nfl/live";
+import { findCurrentRegularSeasonGame } from "@/lib/nfl/current-game";
+import { loadNflSchedule } from "@/lib/nfl/schedule";
+import {
+  findEligibleScheduleGame,
+  type NflScheduleGame,
+} from "@/lib/nfl/schedule-match";
+import { isPricedOpportunity, isSingleLegNflProviderMarket } from "./eligibility";
+import {
+  canonicalKeyWithoutRules,
+  normalizeMarket,
+  settlementRulesMatch,
+} from "./normalize";
+import {
+  detectArbitrage,
+  expectedRoi,
+  freshnessFrom,
+  opportunityScore,
+  lynervaScore,
+  riskReturn,
+} from "./math";
+import type {
+  MarketOpportunity,
+  MarketSide,
+  ProviderMarket,
+  ProviderResult,
+} from "./types";
+
+export interface MarketsPayload {
+  opportunities: MarketOpportunity[];
+  providers: ProviderResult[];
+  fetchedAt: string;
+  /** True when displaying the latest saved feed while refreshing live quotes. */
+  stale?: boolean;
+}
+
+interface NormalizedItem {
+  market: ProviderMarket;
+  canonical: NonNullable<ReturnType<typeof normalizeMarket>>;
+  scheduleGame: NflScheduleGame | null;
+  liveGame: LiveNflGame | null;
+}
+
+let warmSnapshot: { payload: MarketsPayload; storedAt: number } | null = null;
+let refreshPromise: Promise<MarketsPayload> | null = null;
+
+// Cold Vercel workers read the same recent, non-empty PostgreSQL snapshot.
+const SHARED_SNAPSHOT_MAX_AGE_MS = 35 * 60_000;
+const SHARED_SNAPSHOT_READ_INTERVAL_MS = 120_000;
+const SHARED_SNAPSHOT_MAX_DECODE_BYTES = 128 * 1024 * 1024;
+
+function summarizeMarketSnapshot(payload: MarketsPayload) {
+  return {
+    fetchedAt: payload.fetchedAt,
+    ratedCount: payload.opportunities.length,
+    providers: payload.providers.map(({ provider, fetchedAt, error }) => ({ provider, fetchedAt, error })),
+  };
+}
+
+// PostgreSQL JSONB/TOAST compression is at rest only. Compress the actual
+// database wire payload as well, preserving the complete market feed.
+function encodeSharedMarketSnapshot(payload: MarketsPayload) {
+  const json = JSON.stringify(payload);
+  const compressed = gzipSync(json, { level: 6 });
+  const envelope = JSON.stringify({ encoding: "gzip-base64-v1", data: compressed.toString("base64"), summary: summarizeMarketSnapshot(payload) });
+  console.info("[markets-cache] snapshot bytes", JSON.stringify({ raw: Buffer.byteLength(json), wire: Buffer.byteLength(envelope) }));
+  return envelope;
+}
+
+function decodeSharedMarketSnapshot(value: unknown): MarketsPayload | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.encoding === "gzip-base64-v1") {
+    if (typeof record.data !== "string") return undefined;
+    return JSON.parse(gunzipSync(Buffer.from(record.data, "base64"), { maxOutputLength: SHARED_SNAPSHOT_MAX_DECODE_BYTES }).toString("utf8")) as MarketsPayload;
+  }
+  // Read pre-deployment snapshots without dropping the current slate.
+  return value as MarketsPayload;
+}
+let lastSharedSnapshotReadAt = 0;
+let sharedSnapshotRead: Promise<void> | null = null;
+
+async function restoreSharedMarketSnapshot(): Promise<void> {
+  if (sharedSnapshotRead) return sharedSnapshotRead;
+  if (Date.now() - lastSharedSnapshotReadAt < SHARED_SNAPSHOT_READ_INTERVAL_MS) return;
+  lastSharedSnapshotReadAt = Date.now();
+  sharedSnapshotRead = (async () => {
+    try {
+      const rows = await getDb().execute(
+        sql`SELECT payload, stored_at FROM market_feed_cache WHERE id = 'global'
+          AND stored_at >= now() - interval '35 minutes' AND ${notQuarantined(sql`stored_at`)}
+          AND date_trunc('milliseconds', stored_at) > ${new Date(warmSnapshot?.storedAt ?? 0).toISOString()}::timestamptz`,
+      );
+      const record = rows[0] as Record<string, unknown> | undefined;
+      const timestamp = record?.stored_at;
+      const storedAt = timestamp instanceof Date ? timestamp.getTime() : Date.parse(String(timestamp ?? ""));
+      const payload = decodeSharedMarketSnapshot(record?.payload);
+      if (!payload || !Array.isArray(payload.opportunities) || !payload.opportunities.length ||
+          !Number.isFinite(storedAt) || storedAt > Date.now() + 60_000 ||
+          Date.now() - storedAt > SHARED_SNAPSHOT_MAX_AGE_MS) return;
+      if (!warmSnapshot || storedAt > warmSnapshot.storedAt) warmSnapshot = { payload, storedAt };
+      // Upgrade legacy cache without changing its freshness or overwriting
+      // a concurrently published newer snapshot.
+      const raw = record?.payload as Record<string, unknown> | undefined;
+      if (raw && !raw.summary) {
+        await getDb().execute(sql`
+          UPDATE market_feed_cache SET payload = ${encodeSharedMarketSnapshot(payload)}::jsonb
+          WHERE id = 'global' AND date_trunc('milliseconds', stored_at) = ${new Date(storedAt).toISOString()}::timestamptz
+            AND NOT (payload ? 'summary')
+        `);
+      }
+    } catch (error) {
+      console.warn("[markets-cache] read failed", error);
+    }
+  })().finally(() => { sharedSnapshotRead = null; });
+  return sharedSnapshotRead;
+}
+
+async function persistSharedMarketSnapshot(payload: MarketsPayload): Promise<void> {
+  if (!payload.opportunities.length) return;
+  await getDb().execute(sql`
+    INSERT INTO market_feed_cache (id, payload, stored_at)
+    VALUES ('global', ${encodeSharedMarketSnapshot(payload)}::jsonb, now())
+    ON CONFLICT (id) DO UPDATE SET payload = excluded.payload, stored_at = excluded.stored_at
+  `);
+}
+
+const matchupSnapshots = new Map<
+  string,
+  { payload: MarketsPayload; storedAt: number }
+>();
+const matchupRefreshPromises = new Map<string, Promise<MarketsPayload>>();
+const modelSnapshotCache = new Map<
+  string,
+  {
+    estimate: Awaited<ReturnType<typeof estimateMarket>>;
+    storedAt: number;
+  }
+>();
+
+const MODEL_SNAPSHOT_CACHE_MAX = 250;
+const MODEL_SNAPSHOT_CACHE_MAX_AGE_MS = 2 * 60_000;
+const MATCHUP_SNAPSHOT_CACHE_MAX = 24;
+const MATCHUP_SNAPSHOT_CACHE_MAX_AGE_MS = 10 * 60_000;
+
+function pruneModelSnapshotCache(now = Date.now()) {
+  for (const [key, entry] of modelSnapshotCache) {
+    if (now - entry.storedAt > MODEL_SNAPSHOT_CACHE_MAX_AGE_MS) {
+      modelSnapshotCache.delete(key);
+    }
+  }
+
+  if (modelSnapshotCache.size <= MODEL_SNAPSHOT_CACHE_MAX) return;
+  const oldest = [...modelSnapshotCache.entries()]
+    .sort((first, second) => first[1].storedAt - second[1].storedAt)
+    .slice(0, modelSnapshotCache.size - MODEL_SNAPSHOT_CACHE_MAX);
+  for (const [key] of oldest) modelSnapshotCache.delete(key);
+}
+
+function pruneMatchupSnapshots(now = Date.now()) {
+  for (const [key, entry] of matchupSnapshots) {
+    if (now - entry.storedAt > MATCHUP_SNAPSHOT_CACHE_MAX_AGE_MS) {
+      matchupSnapshots.delete(key);
+    }
+  }
+
+  if (matchupSnapshots.size <= MATCHUP_SNAPSHOT_CACHE_MAX) return;
+  const oldest = [...matchupSnapshots.entries()]
+    .sort((first, second) => first[1].storedAt - second[1].storedAt)
+    .slice(0, matchupSnapshots.size - MATCHUP_SNAPSHOT_CACHE_MAX);
+  for (const [key] of oldest) matchupSnapshots.delete(key);
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  if (!items.length) return [];
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const runners = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    async () => {
+      while (true) {
+        const index = nextIndex++;
+        if (index >= items.length) return;
+        results[index] = await worker(items[index]!, index);
+      }
+    },
+  );
+  await Promise.all(runners);
+  return results;
+}
+
+function scheduleGameFromEspn(game: LiveNflGame): NflScheduleGame | null {
+  if (game.seasonType !== 2 || !game.seasonYear) return null;
+  const kickoff = new Date(game.startsAt);
+  if (Number.isNaN(kickoff.getTime())) return null;
+  return {
+    gameId: game.id,
+    season: game.seasonYear,
+    week: game.week,
+    seasonType: "REG",
+    gameday: kickoff.toISOString().slice(0, 10),
+    kickoffAt: kickoff.toISOString(),
+    homeTeam: game.home.team,
+    awayTeam: game.away.team,
+    stadium: null,
+    roof: null,
+  };
+}
+
+function moneylineYesSide(input: {
+  probabilityBps: number | null;
+  yesAskBps: number | null;
+}) {
+  if (
+    input.probabilityBps === null ||
+    input.yesAskBps === null ||
+    input.yesAskBps <= 0 ||
+    input.yesAskBps >= 10_000
+  ) {
+    return {
+      side: null as MarketSide | null,
+      probabilityBps: null,
+      priceBps: null,
+      edgeBps: null,
+    };
+  }
+
+  return {
+    side: "yes" as const,
+    probabilityBps: input.probabilityBps,
+    priceBps: input.yesAskBps,
+    edgeBps: input.probabilityBps - input.yesAskBps,
+  };
+}
+
+function bestExecutableSide(input: {
+  probabilityBps: number | null;
+  yesAskBps: number | null;
+  noAskBps: number | null;
+}) {
+  if (input.probabilityBps === null) {
+    return {
+      side: null as MarketSide | null,
+      probabilityBps: null,
+      priceBps: null,
+      edgeBps: null,
+    };
+  }
+
+  const candidates: Array<{
+    side: MarketSide;
+    probabilityBps: number;
+    priceBps: number;
+    edgeBps: number;
+  }> = [];
+
+  if (
+    input.yesAskBps !== null &&
+    input.yesAskBps > 0 &&
+    input.yesAskBps < 10_000
+  ) {
+    candidates.push({
+      side: "yes",
+      probabilityBps: input.probabilityBps,
+      priceBps: input.yesAskBps,
+      edgeBps: input.probabilityBps - input.yesAskBps,
+    });
+  }
+
+  if (
+    input.noAskBps !== null &&
+    input.noAskBps > 0 &&
+    input.noAskBps < 10_000
+  ) {
+    const probabilityBps = 10_000 - input.probabilityBps;
+    candidates.push({
+      side: "no",
+      probabilityBps,
+      priceBps: input.noAskBps,
+      edgeBps: probabilityBps - input.noAskBps,
+    });
+  }
+
+  const best = candidates.toSorted(
+    (first, second) => second.edgeBps - first.edgeBps,
+  )[0];
+
+  return best
+    ? best
+    : {
+        side: null as MarketSide | null,
+        probabilityBps: null,
+        priceBps: null,
+        edgeBps: null,
+      };
+}
+
+async function computeMarketOpportunities(
+  matchupFilter?: string,
+): Promise<MarketsPayload> {
+  // Live market keys include clock and score state. Without eviction, every
+  // live refresh leaves a new model estimate resident forever.
+  pruneModelSnapshotCache();
+  pruneMatchupSnapshots();
+
+  const [providers, liveGames] = await Promise.all([
+    Promise.all([fetchKalshiNflMarkets()]),
+    getActiveNflSlateGames(),
+  ]);
+
+  const coarseProviders = providers.map((provider) => ({
+    ...provider,
+    markets: provider.markets.filter(isSingleLegNflProviderMarket),
+  }));
+
+  const allProviderMarkets = coarseProviders.flatMap(
+    (provider) => provider.markets,
+  );
+  const diagnostic = {
+    rawProviderCounts: providers.map((provider) => ({
+      provider: provider.provider,
+      count: provider.markets.length,
+      error: provider.error,
+    })),
+    eligibleProviderCounts: coarseProviders.map((provider) => ({
+      provider: provider.provider,
+      count: provider.markets.length,
+    })),
+    providerMarkets: 0,
+    normalizedInitial: 0,
+    normalizedAfterScheduleFallback: 0,
+    executable: 0,
+    modeled: 0,
+    opportunities: 0,
+    rated: 0,
+    priced: 0,
+  };
+  const normalizedMatchupFilter = matchupFilter
+    ? matchupFilter
+        .split(/[^A-Za-z]+/)
+        .map((team) => team.trim().toUpperCase())
+        .filter(Boolean)
+        .map((team) => (team === "WSH" ? "WAS" : team === "JAC" ? "JAX" : team === "LA" ? "LAR" : team))
+        .toSorted()
+        .join("-")
+    : null;
+  const providerMarkets = normalizedMatchupFilter
+    ? allProviderMarkets.filter((market) => {
+        const canonical = normalizeMarket(market);
+        if (!canonical?.matchup) return false;
+        const key = canonical.matchup
+          .split(/[^A-Za-z]+/)
+          .map((team) => team.trim().toUpperCase())
+          .filter(Boolean)
+          .map((team) => (team === "WSH" ? "WAS" : team === "JAC" ? "JAX" : team === "LA" ? "LAR" : team))
+          .toSorted()
+          .join("-");
+        return key === normalizedMatchupFilter;
+      })
+    : allProviderMarkets;
+
+  diagnostic.providerMarkets = providerMarkets.length;
+
+  const marketGameDate = (market: ProviderMarket, fallback: string | null) => {
+    const text = `${market.platformMarketId} ${market.eventTitle}`.toUpperCase();
+    const match = text.match(/(?:^|[-_])(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)(\d{2})(?:[A-Z]|[-_]|$)/);
+    if (match) {
+      const months: Record<string, string> = {
+        JAN: "01", FEB: "02", MAR: "03", APR: "04", MAY: "05", JUN: "06",
+        JUL: "07", AUG: "08", SEP: "09", OCT: "10", NOV: "11", DEC: "12",
+      };
+      const month = months[match[2]!];
+      if (month) return `20${match[1]}-${month}-${match[3]}`;
+    }
+    return fallback;
+  };
+
+  const isCurrentUpcomingPlayerMarket = (
+    canonical: NonNullable<ReturnType<typeof normalizeMarket>>,
+    market: ProviderMarket,
+  ) => {
+    if (
+      ["moneyline", "spread", "game_total"].includes(canonical.family) ||
+      !canonical.matchup
+    ) {
+      return false;
+    }
+    const gameDate = marketGameDate(market, canonical.settlementDate);
+    if (!gameDate) return false;
+    const timestamp = new Date(`${gameDate}T17:00:00Z`).getTime();
+    const now = Date.now();
+    const currentSeason = new Date(now).getUTCFullYear();
+    return (
+      gameDate.startsWith(`${currentSeason}-`) &&
+      Number.isFinite(timestamp) &&
+      timestamp >= now - 8 * 60 * 60 * 1_000 &&
+      timestamp <= now + 7 * 24 * 60 * 60 * 1_000
+    );
+  };
+
+  const normalizeWithSchedule = (
+    scheduleGames: NflScheduleGame[] | null,
+    allowPlayerFallback = false,
+  ) => {
+    const activeScheduleGames = (() => {
+      if (!scheduleGames) return null;
+
+      const rolloverCutoff = Date.now() - 8 * 60 * 60 * 1_000;
+      const activeGame = scheduleGames
+        .filter(
+          (game) =>
+            game.seasonType === "REG" &&
+            game.week !== null &&
+            new Date(game.kickoffAt).getTime() >= rolloverCutoff,
+        )
+        .toSorted(
+          (first, second) =>
+            new Date(first.kickoffAt).getTime() -
+            new Date(second.kickoffAt).getTime(),
+        )[0];
+
+      if (!activeGame || activeGame.week === null) return scheduleGames;
+      return scheduleGames.filter(
+        (game) =>
+          game.seasonType === "REG" &&
+          game.season === activeGame.season &&
+          game.week === activeGame.week,
+      );
+    })();
+
+    const items: NormalizedItem[] = [];
+    for (const market of providerMarkets) {
+      const canonical = normalizeMarket(market);
+      if (!canonical) continue;
+      // Game-winner contracts are first-class Lynerva markets. Spreads and
+      // totals stay intentionally excluded so the game-market surface remains
+      // a clean two-outcome moneyline board.
+      if (["spread", "game_total", "moneyline", "passing_interceptions"].includes(canonical.family)) {
+        continue;
+      }
+
+      const liveGame = findCurrentRegularSeasonGame(
+        canonical.matchup,
+        liveGames,
+      );
+      const scheduleGame =
+        (liveGame ? scheduleGameFromEspn(liveGame) : null) ??
+        (activeScheduleGames
+          ? findEligibleScheduleGame(canonical, activeScheduleGames)
+          : null);
+      const allowUnscheduledPlayerFallback =
+        allowPlayerFallback &&
+        !scheduleGames &&
+        isCurrentUpcomingPlayerMarket(canonical, market);
+      if (!scheduleGame && !allowUnscheduledPlayerFallback) {
+        continue;
+      }
+
+      if (
+        !liveGame &&
+        scheduleGame &&
+        new Date(scheduleGame.kickoffAt).getTime() <= Date.now()
+      ) {
+        continue;
+      }
+
+      items.push({
+        market,
+        canonical,
+        scheduleGame,
+        liveGame,
+      });
+    }
+    return items;
+  };
+
+  let normalized = normalizeWithSchedule(null);
+  diagnostic.normalizedInitial = normalized.length;
+
+  const completeMoneylinePairs = (items: NormalizedItem[]) => {
+    const byMatchup = new Map<string, NormalizedItem[]>();
+    for (const item of items) {
+      if (item.canonical.family !== "moneyline" || !item.canonical.matchup) {
+        continue;
+      }
+      byMatchup.set(item.canonical.matchup, [
+        ...(byMatchup.get(item.canonical.matchup) ?? []),
+        item,
+      ]);
+    }
+
+    const synthetic: NormalizedItem[] = [];
+    for (const [matchup, rows] of byMatchup) {
+      const teams = matchup.split("-").filter(Boolean);
+      if (teams.length !== 2) continue;
+
+      const represented = new Set(rows.map((row) => row.canonical.subject));
+      const missing = teams.filter((team) => !represented.has(team));
+      if (missing.length !== 1) continue;
+
+      // Kalshi usually exposes one YES contract per team, but some binary game
+      // events expose only one team contract and represent the opponent as NO.
+      // In that case create an internal second outcome from the real executable
+      // NO book. The source URL still opens the original Kalshi game contract.
+      const source = rows.find(
+        (row) =>
+          row.market.noAskBps !== null &&
+          row.market.noAskBps > 0 &&
+          row.market.noAskBps < 10_000,
+      );
+      if (!source) continue;
+
+      const opponent = missing[0]!;
+      const original = source.market;
+      const syntheticId = `${original.platformMarketId}::NO::${opponent}`;
+      const syntheticMarket: ProviderMarket = {
+        ...original,
+        platformMarketId: syntheticId,
+        platformOutcomeId: syntheticId,
+        marketTitle: `${opponent} moneyline`,
+        outcomeLabel: opponent,
+        yesBidBps: original.noBidBps,
+        yesAskBps: original.noAskBps,
+        noBidBps: original.yesBidBps,
+        noAskBps: original.yesAskBps,
+        lastPriceBps:
+          original.lastPriceBps === null
+            ? null
+            : 10_000 - original.lastPriceBps,
+      };
+      const syntheticCanonical = {
+        ...source.canonical,
+        key: `${source.canonical.key}:opponent:${opponent.toLowerCase()}`,
+        subject: opponent,
+        direction: "yes" as const,
+      };
+
+      synthetic.push({
+        market: syntheticMarket,
+        canonical: syntheticCanonical,
+        scheduleGame: source.scheduleGame,
+        liveGame: source.liveGame,
+      });
+    }
+
+    return synthetic.length ? [...items, ...synthetic] : items;
+  };
+
+  // Some serverless hosts intermittently fail to reach ESPN even while the
+  // market providers are healthy. Do not turn that transient scoreboard
+  // outage into an empty Lynerva feed. Fall back to the public nflverse
+  // regular-season schedule only when ESPN produced no usable mappings.
+  if (normalized.length === 0 && providerMarkets.length > 0) {
+    try {
+      normalized = normalizeWithSchedule(await loadNflSchedule(), true);
+    } catch (error) {
+      console.error("NFL schedule fallback unavailable", error);
+      normalized = normalizeWithSchedule(null, true);
+    }
+  }
+
+  diagnostic.normalizedAfterScheduleFallback = normalized.length;
+
+  const executableNormalized = normalized.filter(
+    (item) =>
+      (item.market.yesAskBps ?? 0) > 0 ||
+      (item.market.noAskBps ?? 0) > 0,
+  );
+  // Complete the pair after the executable-price gate. Kalshi can publish a
+  // nominal second team outcome with no book while the opponent's NO side is
+  // fully tradable. Treat that real NO book as the missing team's executable
+  // moneyline rather than silently dropping one side of the game.
+  diagnostic.executable = executableNormalized.length;
+  const modeled = completeMoneylinePairs(executableNormalized);
+  diagnostic.modeled = modeled.length;
+  const accepted = new Set(
+    modeled.map((item) => marketKey(item.market)),
+  );
+  const cleanProviders = coarseProviders.map((provider) => ({
+    ...provider,
+    markets: provider.markets.filter((market) =>
+      accepted.has(marketKey(market)),
+    ),
+  }));
+
+  const raw = modeled.map((item) => item.market);
+
+  // Do not launch every prop model at once. A full NFL slate can contain
+  // hundreds of contracts, and request-time injury/projection enrichment can
+  // otherwise create enough simultaneous fetch/JSON work to exhaust the V8
+  // heap and restart the Railway process.
+  const models = await mapWithConcurrency(
+    modeled,
+    12,
+    async (item) => {
+      const liveKey =
+        item.liveGame?.state === "in"
+          ? `:${item.liveGame.period}:${item.liveGame.clock}:${item.liveGame.home.score}:${item.liveGame.away.score}`
+          : ":pregame";
+      // Model probability is intentionally independent from the current
+      // executable market price. Odds changes should move edge/value, not
+      // silently recompute Lynerva's own probability.
+      const key = `${item.canonical.key}${liveKey}`;
+      const cached = modelSnapshotCache.get(key);
+      const playerMarket = ![
+        "moneyline",
+        "spread",
+        "game_total",
+      ].includes(item.canonical.family);
+      const modelCacheTtl =
+        item.liveGame?.state === "in"
+          ? 15_000
+          : playerMarket
+            ? 90_000
+            : 5 * 60_000;
+      if (cached && Date.now() - cached.storedAt < modelCacheTtl) {
+        return cached.estimate;
+      }
+      const estimate = await estimateMarket(
+        item.canonical,
+        item.scheduleGame,
+        item.liveGame,
+      );
+      modelSnapshotCache.set(key, { estimate, storedAt: Date.now() });
+      return estimate;
+    },
+  );
+
+  pruneModelSnapshotCache();
+
+  const groups = new Map<string, number[]>();
+  modeled.forEach((item, index) => {
+    const key = canonicalKeyWithoutRules(item.canonical);
+    groups.set(key, [...(groups.get(key) ?? []), index]);
+  });
+
+  const comparison = new Map<
+    number,
+    Pick<
+      MarketOpportunity,
+      "discrepancyBps" | "equivalentPlatform" | "arbitrage"
+    >
+  >();
+
+  for (const indexes of groups.values()) {
+    const kalshiIndex = indexes.find(
+      (index) => raw[index]?.platform === "kalshi",
+    );
+    const polymarketIndex = indexes.find(
+      (index) => raw[index]?.platform === "polymarket",
+    );
+    if (kalshiIndex === undefined || polymarketIndex === undefined) continue;
+
+    const first = modeled[kalshiIndex];
+    const second = modeled[polymarketIndex];
+    if (!first || !second) continue;
+
+    const firstPrice = raw[kalshiIndex]?.yesAskBps;
+    const secondPrice = raw[polymarketIndex]?.yesAskBps;
+    const discrepancy =
+      firstPrice !== null && secondPrice !== null
+        ? Math.abs(firstPrice - secondPrice)
+        : null;
+    const arbitrage = detectArbitrage({
+      canonicalKey: canonicalKeyWithoutRules(first.canonical),
+      first: first.market,
+      second: second.market,
+      settlementRulesMatch: settlementRulesMatch(
+        first.canonical,
+        second.canonical,
+      ),
+    });
+
+    comparison.set(kalshiIndex, {
+      discrepancyBps: discrepancy,
+      equivalentPlatform: "polymarket",
+      arbitrage,
+    });
+    comparison.set(polymarketIndex, {
+      discrepancyBps: discrepancy,
+      equivalentPlatform: "kalshi",
+      arbitrage,
+    });
+  }
+
+  const now = Date.now();
+  const opportunities = modeled.map(
+    (item, index): MarketOpportunity => {
+      const model = models[index];
+      const market = item.market;
+      const live = item.liveGame?.state === "in";
+
+      const injuryPlayBps =
+        !live ? model.components?.injuryPlayProbabilityBps ?? null : null;
+      const fantasyDnp = item.canonical.family === "fantasy_points";
+      const currentFairYesBps = fantasyDnp ? 0 :
+        market.yesBidBps !== null && market.yesAskBps !== null
+          ? Math.round((market.yesBidBps + market.yesAskBps) / 2)
+          : market.lastPriceBps ??
+            market.yesAskBps ??
+            market.yesBidBps ??
+            model.probabilityBps;
+      const dnpAdjustedProbabilityBps =
+        blendConditionalWithDnpFairValueBps({
+          conditionalProbabilityBps: model.probabilityBps,
+          playProbabilityBps: injuryPlayBps,
+          dnpFairValueBps: currentFairYesBps,
+        });
+      const pricedModel =
+        injuryPlayBps !== null && model.components
+          ? {
+              ...model,
+              probabilityBps: dnpAdjustedProbabilityBps,
+              factors: [
+                ...model.factors,
+                fantasyDnp
+                  ? "Kalshi fantasy-point DNP: zero points, so a positive over line resolves No."
+                  : currentFairYesBps !== null
+                  ? "Kalshi DNP branch: estimated at current fair value " +
+                    (currentFairYesBps / 100).toFixed(1) +
+                    "%. A true DNP is not modeled as an automatic binary loss; availability risk instead reduces the portion of the edge that depends on actual player statistics."
+                  : "Kalshi DNP branch: no current fair-value estimate was available.",
+              ],
+              components: {
+                ...model.components,
+                injuryDnpSettlementBps: currentFairYesBps,
+              },
+            }
+          : model;
+
+      // Kalshi generally settles a true DNP at an Exchange-determined scalar
+      // fair price rather than treating it as an automatic binary loss. The
+      // injury model therefore prices the play branch from football usage and
+      // uses the current fair market value as a neutral estimate for the DNP
+      // branch. Once the player participates, actual accumulated stats govern.
+      // KXNFLGAME lists one YES contract per team. For moneylines, price
+      // that explicit team outcome only; the NO side is just the opponent's
+      // duplicated moneyline and would create confusing duplicate picks.
+      const side =
+        item.canonical.family === "moneyline"
+          ? moneylineYesSide({
+              probabilityBps: dnpAdjustedProbabilityBps,
+              yesAskBps: market.yesAskBps,
+            })
+          : bestExecutableSide({
+              probabilityBps: dnpAdjustedProbabilityBps,
+              yesAskBps: market.yesAskBps,
+              noAskBps: market.noAskBps,
+            });
+      const spreadBps =
+        market.yesAskBps !== null && market.yesBidBps !== null
+          ? market.yesAskBps - market.yesBidBps
+          : null;
+      const ageSeconds = Math.max(
+        0,
+        (now - new Date(market.updatedAt).getTime()) / 1_000,
+      );
+      const peer = comparison.get(index);
+
+      const roi =
+        side.probabilityBps !== null && side.priceBps !== null
+          ? expectedRoi(side.probabilityBps, side.priceBps)
+          : null;
+      const score = lynervaScore({
+        probabilityBps: side.probabilityBps,
+        edgeBps: side.edgeBps,
+        priceBps: side.priceBps,
+        expectedRoi: roi,
+        reliabilityBps: model.reliabilityBps,
+        seasonHits: model.evidence.seasonHits,
+        seasonGames: model.evidence.seasonGames,
+        last10Hits: model.evidence.last10Hits,
+        sampleSize: model.evidence.sampleSize,
+        roleAdjustedHitRateBps: model.components?.roleAdjustedHistoricalProbabilityBps ?? null,
+        recommendedSide: side.side,
+        liquidityCents: market.liquidityCents,
+        volumeCents: market.volumeCents,
+        spreadBps,
+        ageSeconds,
+      });
+
+      return {
+        ...market,
+        isLive: live,
+        canonical: item.canonical,
+        kickoffAt: item.scheduleGame?.kickoffAt ?? null,
+        model: pricedModel,
+        recommendedSide: side.side,
+        recommendedProbabilityBps: side.probabilityBps,
+        executablePriceBps: side.priceBps,
+        edgeBps: side.edgeBps,
+        expectedRoi: roi,
+        riskReturn:
+          side.priceBps === null ? null : riskReturn(side.priceBps),
+        spreadBps,
+        opportunityScore:
+          side.edgeBps !== null && side.priceBps !== null
+            ? opportunityScore({
+                edgeBps: side.edgeBps,
+                priceBps: side.priceBps,
+                reliabilityBps: model.reliabilityBps,
+                liquidityCents: market.liquidityCents,
+                spreadBps,
+                ageSeconds,
+              })
+            : null,
+        lynervaScore: score?.score ?? null,
+        scoreBreakdown: score?.breakdown ?? null,
+        freshness: freshnessFrom(market.updatedAt, now),
+        discrepancyBps: peer?.discrepancyBps ?? null,
+        equivalentPlatform: peer?.equivalentPlatform ?? null,
+        arbitrage: peer?.arbitrage ?? null,
+      };
+    },
+  );
+
+  diagnostic.opportunities = opportunities.length;
+  diagnostic.rated = opportunities.filter(
+    (market) => market.model.probabilityBps !== null,
+  ).length;
+  diagnostic.priced = opportunities.filter(isPricedOpportunity).length;
+  console.info("[markets-diagnostic]", JSON.stringify(diagnostic));
+
+  return {
+    opportunities,
+    providers: cleanProviders,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+function emptySnapshot(): MarketsPayload {
+  return { opportunities: [], providers: [], fetchedAt: new Date().toISOString(), stale: true };
+}
+
+async function refreshSnapshot(): Promise<MarketsPayload> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      // The ten-minute lease is longer than the maximum invocation duration.
+      // Neither a cold browser nor the scheduler can launch overlapping builds.
+      const lease = await acquireJobLease("markets", 600);
+      if (!lease) {
+        const previous = await getMarketOpportunities();
+        return { ...previous, stale: true };
+      }
+      try {
+        const payload = await computeMarketOpportunities();
+        if (!payload.opportunities.length) {
+          await lease.retryAfter(120);
+          const previous = await getMarketOpportunities();
+          return { ...previous, stale: true };
+        }
+        await persistSharedMarketSnapshot(payload);
+        warmSnapshot = { payload, storedAt: Date.now() };
+        return payload;
+      } catch (error) {
+        await lease.retryAfter(120).catch(() => undefined);
+        throw error;
+      }
+    })().finally(() => { refreshPromise = null; });
+  }
+  return refreshPromise;
+}
+
+export async function getMarketOpportunities(maxAgeMs = 10 * 60_000): Promise<MarketsPayload> {
+  // A timestamp predicate keeps unchanged compressed snapshots out of the worker.
+  // Poll the lightweight index even while the previous snapshot is usable.
+  await restoreSharedMarketSnapshot();
+  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
+    return { ...warmSnapshot.payload, opportunities: warmSnapshot.payload.opportunities.filter(market => market.canonical?.family !== "moneyline" && market.canonical?.family !== "passing_interceptions"), stale: Date.now() - warmSnapshot.storedAt >= maxAgeMs };
+  }
+  // Never serve an expired slate or start expensive computation on a read.
+  return emptySnapshot();
+}
+
+// The public scheduler only needs a few fields to decide if maintenance is due.
+// Do not transfer the full market snapshot for a heartbeat.
+export async function getMarketSnapshotSummary(maxAgeMs = 10 * 60_000) {
+  try {
+    const rows = await getDb().execute(sql`
+      SELECT payload->'summary' AS summary, stored_at
+      FROM market_feed_cache WHERE id = 'global'
+        AND stored_at >= now() - interval '35 minutes' AND ${notQuarantined(sql`stored_at`)}
+    `);
+    const row = rows[0] as Record<string, unknown> | undefined;
+    if (!row) return { ...summarizeMarketSnapshot(emptySnapshot()), stale: true };
+    const storedAt = row.stored_at instanceof Date ? row.stored_at.getTime() : Date.parse(String(row.stored_at ?? ''));
+    const summary = row.summary as ReturnType<typeof summarizeMarketSnapshot> | undefined;
+    if (summary && Number.isFinite(storedAt) && storedAt <= Date.now() + 60_000 &&
+        typeof summary.fetchedAt === 'string' && typeof summary.ratedCount === 'number' && Array.isArray(summary.providers)) {
+      return { ...summary, stale: Date.now() - storedAt >= maxAgeMs };
+    }
+    // Compatibility with old snapshots; the normal restore path upgrades them.
+    const payload = await getMarketOpportunities(maxAgeMs);
+    return { ...summarizeMarketSnapshot(payload), stale: Boolean(payload.stale) };
+  } catch (error) {
+    console.warn('[markets-cache] summary read failed', error);
+    return { ...summarizeMarketSnapshot(emptySnapshot()), stale: true };
+  }
+}
+
+export async function getFreshMarketOpportunities() {
+  return refreshSnapshot();
+}
+
+function normalizeMatchupKey(value: string) {
+  return value
+    .split(/[^A-Za-z]+/)
+    .map((team) => team.trim().toUpperCase())
+    .filter(Boolean)
+    .map((team) =>
+      team === "WSH" ? "WAS" : team === "JAC" ? "JAX" : team === "LA" ? "LAR" : team,
+    )
+    .toSorted()
+    .join("-");
+}
+
+function filterPayloadToMatchup(
+  payload: MarketsPayload,
+  matchup: string,
+): MarketsPayload {
+  return {
+    ...payload,
+    opportunities: payload.opportunities.filter(
+      (market) =>
+        normalizeMatchupKey(market.canonical?.matchup ?? "") === matchup,
+    ),
+  };
+}
+
+async function refreshMatchupSnapshot(matchup: string) {
+  const existing = matchupRefreshPromises.get(matchup);
+  if (existing) return existing;
+
+  const promise = computeMarketOpportunities(matchup)
+    .then((payload) => {
+      pruneMatchupSnapshots();
+      matchupSnapshots.set(matchup, { payload, storedAt: Date.now() });
+      return payload;
+    })
+    .finally(() => {
+      matchupRefreshPromises.delete(matchup);
+    });
+  matchupRefreshPromises.set(matchup, promise);
+  return promise;
+}
+
+export async function getMarketOpportunitiesForMatchup(
+  matchup: string,
+): Promise<MarketsPayload> {
+  const key = normalizeMatchupKey(matchup);
+  if (!key) {
+    return {
+      opportunities: [],
+      providers: [],
+      fetchedAt: new Date().toISOString(),
+    };
+  }
+
+  // The global feed is already computed by the normal market refresh loop.
+  // Reuse it for game pages instead of rebuilding projections, injury context,
+  // and source consensus when someone clicks a game. This restores the
+  // near-instant game view while a scoped refresh happens in the background.
+  await restoreSharedMarketSnapshot();
+  if (warmSnapshot && Date.now() - warmSnapshot.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) {
+    const filtered = filterPayloadToMatchup(warmSnapshot.payload, key);
+    if (filtered.opportunities.length > 0) {
+      return filtered;
+    }
+  }
+
+    const cached = matchupSnapshots.get(key);
+  if (cached && Date.now() - cached.storedAt < 45_000) {
+    return cached.payload;
+  }
+  if (cached && Date.now() - cached.storedAt <= SHARED_SNAPSHOT_MAX_AGE_MS) return { ...cached.payload, stale: true };
+
+  return refreshMatchupSnapshot(key);
+}
+
+export function marketKey(market: ProviderMarket) {
+  return `${market.platform}:${market.platformMarketId}:${market.platformOutcomeId ?? "yes"}`;
+}
