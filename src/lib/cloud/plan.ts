@@ -34,3 +34,13 @@ export function planRun(f: RunFacts): RunPlan {
   if (["Thu", "Fri", "Sat"].includes(weekday(f.now)) && !early && (!f.lastReissue || chicago(f.lastReissue) !== chicago(f.now))) return { job: "intel-reissue", reason: "the day's injury report" };
   return settle;
 }
+
+/**
+ * Whether the score and player collector has work. It reads all its saved files back each time, which counts against the
+ * free database transfer. Around games it runs every time: 14 hours before a kickoff for last changes to a pick, and
+ * 3 to 20 hours after one for grades. Otherwise every eight hours is enough, since a pick can lock up to a week ahead.
+ */
+export function collectorDue(now: Date, kickoffs: readonly Date[], last: Date | null) {
+  if (!last || now.getTime() - last.getTime() >= 7.5 * HOUR) return true;
+  return kickoffs.some((k) => { const left = (k.getTime() - now.getTime()) / HOUR; return (left > 0 && left <= 14) || (left <= -3 && left >= -20); });
+}

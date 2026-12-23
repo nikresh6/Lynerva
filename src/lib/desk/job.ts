@@ -78,18 +78,21 @@ const listingId = (ticker: string) => `desk_${ticker}`;
 /** Saves the current quote of each contract, and a history row when the price moved or enough time passed. */
 async function saveQuotes(sql: Sql, contracts: readonly Contract[], now: Date) {
   if (!contracts.length) return 0;
-  const listings = contracts.map((c) => ({
-    id: listingId(c.ticker), platform: "kalshi", platform_market_id: c.ticker, event_title: c.event, market_title: c.title, outcome_label: "Yes", status: "open",
-    yes_bid_bps: c.yesBid, yes_ask_bps: c.yesAsk, no_bid_bps: c.noBid, no_ask_bps: c.noAsk, volume_cents: null, source_updated_at: now, fetched_at: now, updated_at: now,
-  }));
+  const listings = contracts.map((c) => ({ id: listingId(c.ticker), platform_market_id: c.ticker, event_title: c.event, market_title: c.title, yes_bid_bps: c.yesBid, yes_ask_bps: c.yesAsk, no_bid_bps: c.noBid, no_ask_bps: c.noAsk }));
+  // One JSON value a batch. As separate values, the database described each one back, 270 kB a run.
   for (let i = 0; i < listings.length; i += 500) {
-    await sql`INSERT INTO market_listings ${sql(listings.slice(i, i + 500))} ON CONFLICT (id) DO UPDATE SET status = 'open', yes_bid_bps = EXCLUDED.yes_bid_bps, yes_ask_bps = EXCLUDED.yes_ask_bps,
+    await sql`INSERT INTO market_listings (id, platform, platform_market_id, event_title, market_title, outcome_label, status, yes_bid_bps, yes_ask_bps, no_bid_bps, no_ask_bps, volume_cents, source_updated_at, fetched_at, updated_at)
+      SELECT id, 'kalshi', platform_market_id, event_title, market_title, 'Yes', 'open', yes_bid_bps, yes_ask_bps, no_bid_bps, no_ask_bps, NULL, ${now}, ${now}, ${now}
+      FROM jsonb_to_recordset(${sql.json(listings.slice(i, i + 500))}) AS x(id text, platform_market_id text, event_title text, market_title text, yes_bid_bps int, yes_ask_bps int, no_bid_bps int, no_ask_bps int)
+      ON CONFLICT (id) DO UPDATE SET status = 'open', yes_bid_bps = EXCLUDED.yes_bid_bps, yes_ask_bps = EXCLUDED.yes_ask_bps,
       no_bid_bps = EXCLUDED.no_bid_bps, no_ask_bps = EXCLUDED.no_ask_bps, source_updated_at = EXCLUDED.source_updated_at, fetched_at = EXCLUDED.fetched_at, updated_at = EXCLUDED.updated_at`;
   }
-  const last = new Map((await sql<{ listing_id: string; captured_at: Date; y: number | null; ya: number | null; n: number | null; na: number | null }[]>`
-    SELECT DISTINCT ON (listing_id) listing_id, captured_at, yes_bid_bps y, yes_ask_bps ya, no_bid_bps n, no_ask_bps na FROM market_price_snapshots
-    WHERE listing_id = ANY(${listings.map((l) => l.id)}) ORDER BY listing_id, captured_at DESC`)
-    .map((r) => [r.listing_id, { capturedAt: new Date(r.captured_at), yesBidBps: r.y, yesAskBps: r.ya, noBidBps: r.n, noAskBps: r.na } satisfies QuoteMark]));
+  // The last saved quote of each contract, as positions and numbers instead of long names.
+  const [kept] = await sql<{ quotes: (number | null)[][] | null }[]>`
+    SELECT json_agg(json_build_array(l.n - 1, (extract(epoch FROM s.captured_at) * 1000)::bigint, s.yes_bid_bps, s.yes_ask_bps, s.no_bid_bps, s.no_ask_bps)) AS quotes
+    FROM unnest(${listings.map((l) => l.id)}::text[]) WITH ORDINALITY AS l(id, n)
+    CROSS JOIN LATERAL (SELECT * FROM market_price_snapshots p WHERE p.listing_id = l.id ORDER BY p.captured_at DESC LIMIT 1) s`;
+  const last = new Map((kept?.quotes ?? []).map(([n, at, y, ya, no, na]) => [listings[n!]!.id, { capturedAt: new Date(at!), yesBidBps: y!, yesAskBps: ya!, noBidBps: no!, noAskBps: na! } satisfies QuoteMark]));
   const due = contracts.flatMap((c) => {
     const policy = capturePolicy(new Date(c.kickoff), now), id = listingId(c.ticker);
     const quote = { yesBidBps: c.yesBid, yesAskBps: c.yesAsk, noBidBps: c.noBid, noAskBps: c.noAsk };

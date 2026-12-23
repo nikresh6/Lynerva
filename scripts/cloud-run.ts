@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import postgres from "postgres";
-import { planRun } from "@/lib/cloud/plan";
+import { collectorDue, planRun } from "@/lib/cloud/plan";
 import { privateAddress } from "@/lib/cloud/worker";
 import { SEASON_ENDS } from "@/lib/nfl/playoffs";
 import { currentNflSeason } from "@/lib/nfl/nflverse";
@@ -36,6 +36,7 @@ async function main() {
     const season = currentNflSeason(), files = { HUDDLEMARK_SOURCES: NFLVERSE };
     const history = step("official files", ["scripts/run-job.ts", "nflverse-history"], 25, { ...files, ...(process.env.RELEASE_TOKEN ? { RELEASE_TOKEN: process.env.RELEASE_TOKEN } : {}) }) && step("history tables", ["scripts/history-build.ts"], 20);
 
+    let forecast = false;
     if (history) {
       const now = new Date();
       const games = await sql<{ week: number; kickoff: Date; final: boolean }[]>`SELECT week, kickoff_at AS kickoff, status = 'final' AS final FROM nfl_games WHERE season = ${season} AND status <> 'cancelled' AND week IS NOT NULL`;
@@ -49,10 +50,14 @@ async function main() {
       if (on.force) await sql`UPDATE market_feed_cache SET payload = payload - 'force' WHERE id = 'cloud:worker'`;
       const plan = forced ? { job: forced, reason: "asked for" } : planRun({ now, games: [...games], published: shown?.week ? { week: shown.week, complete: Boolean(shown.complete) } : null, ungraded: shown?.ungraded ?? 0, lastReissue: shown?.reissue ?? null });
       console.log(`Plan: ${plan.job ?? "no forecasts"} (${plan.reason}).`);
+      forecast = plan.job !== null && plan.job !== "settle";
       if (plan.job) step(plan.job, ["scripts/run-job.ts", plan.job === "settle" ? "independent-settle" : plan.job], 22);
     }
     step("outside projections", ["scripts/run-job.ts", "source-mix", "--if-due"], 6, { HUDDLEMARK_SOURCES: "fantasypros-projections,rotoballer-projections" });
-    step("score and player collector", ["scripts/cloud-collector.ts"], 8);
+    // The outside projections and the forecasts do not depend on it, so a quiet day can skip it.
+    const near = await sql<{ at: Date }[]>`SELECT DISTINCT kickoff_at AS at FROM nfl_games WHERE kickoff_at BETWEEN now() - interval '1 day' AND now() + interval '1 day' AND status <> 'cancelled'`;
+    const [report] = await sql<{ at: Date }[]>`SELECT stored_at AS at FROM market_feed_cache WHERE id = 'collector-file:players/report.gz'`;
+    if (forecast || collectorDue(new Date(), near.map((g) => g.at), report?.at ?? null)) step("score and player collector", ["scripts/cloud-collector.ts"], 8);
     step("public results", ["scripts/site-publish.ts"], 5, { HUDDLEMARK_PUBLISH_CLOUD: "1" });
     step("health", ["scripts/worker-health.ts"], 3);
   } finally {
