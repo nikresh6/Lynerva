@@ -1,0 +1,51 @@
+name: Huddlemark cloud run
+on:
+  schedule:
+    # Eight chances a day (UTC). Each run does only what is due, so a late or skipped one is made up by the next.
+    - cron: '23 1,5,12 * * *'
+    - cron: '41 14,16,17,19,21 * * *'
+  workflow_dispatch:
+  push:
+    branches: [huddlemark/cloud-worker]
+permissions:
+  contents: read
+concurrency:
+  group: huddlemark-cloud
+  cancel-in-progress: false
+jobs:
+  run:
+    if: github.repository == 'nikresh6/Lynerva'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: huddlemark/cloud-worker
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      # Public nflverse files only. Unchanged files are not downloaded again.
+      - uses: actions/cache/restore@v4
+        id: files
+        with:
+          path: |
+            .huddlemark-local/nflverse/files
+            .huddlemark-local/nflverse/manifest.json
+          key: nflverse-${{ github.run_id }}
+          restore-keys: nflverse-
+      - name: Run what is due
+        env:
+          # Read-only and made by GitHub for this run. It only raises the limit on listing public release files.
+          RELEASE_TOKEN: ${{ github.token }}
+          DATABASE_URL: ${{ secrets.HUDDLEMARK_WORKER_DATABASE_URL }}
+        run: node --conditions=react-server --import tsx scripts/cloud-run.ts
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: |
+            .huddlemark-local/nflverse/files
+            .huddlemark-local/nflverse/manifest.json
+          key: nflverse-${{ github.run_id }}
