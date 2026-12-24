@@ -53,7 +53,7 @@ async function main() {
       forecast = plan.job !== null && plan.job !== "settle";
       if (plan.job) step(plan.job, ["scripts/run-job.ts", plan.job === "settle" ? "independent-settle" : plan.job], 22);
     }
-    step("outside projections", ["scripts/run-job.ts", "source-mix", "--if-due"], 6, { HUDDLEMARK_SOURCES: "fantasypros-projections,rotoballer-projections" });
+    step("outside projections", ["scripts/run-job.ts", "source-mix", ...(on.force === "source-mix" ? [] : ["--if-due"])], 6, { HUDDLEMARK_SOURCES: "fantasypros-projections,rotoballer-projections" });
     // The outside projections and the forecasts do not depend on it, so a quiet day can skip it.
     const near = await sql<{ at: Date }[]>`SELECT DISTINCT kickoff_at AS at FROM nfl_games WHERE kickoff_at BETWEEN now() - interval '1 day' AND now() + interval '1 day' AND status <> 'cancelled'`;
     const [report] = await sql<{ at: Date }[]>`SELECT stored_at AS at FROM market_feed_cache WHERE id = 'collector-file:players/report.gz'`;

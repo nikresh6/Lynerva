@@ -109,6 +109,15 @@ export type MixSummary = {
   stats: { stat: MixStat; games: number; weights: Weights; miss: Record<MixSource, number | null>; records: SourceRecord[]; history: { week: number; weights: Weights }[] }[];
 };
 
+/** The eight sites the private version began with, whether or not they may still be read. */
+export const ORIGINAL_SOURCES = ["fantasypros", "rotoballer", "espn", "sleeper", "cbs", "numberfire", "dimers", "covers"] as const;
+/** Each original site with its record on one statistic; the ones in the average first, then the closest to the results. */
+export function originalSources(records: readonly SourceRecord[]) {
+  const inMix = (s: string) => (MIX_SOURCES as readonly string[]).includes(s), off = (r?: SourceRecord) => (r?.oursMiss ? r.miss / r.oursMiss : Infinity);
+  return ORIGINAL_SOURCES.map((source) => ({ source, inMix: inMix(source), record: records.find((r) => r.source === source) }))
+    .sort((a, b) => Number(b.inMix) - Number(a.inMix) || (off(a.record) === off(b.record) ? 0 : off(a.record) - off(b.record)));
+}
+
 /** Everything the Sources tab shows, from the graded rows alone. */
 export function summarize(rows: readonly Graded[], week: MixWeek, at: string): MixSummary {
   const weeks = [...new Set(rows.map((r) => r.week))].sort((a, b) => a - b);
