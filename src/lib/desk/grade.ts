@@ -34,6 +34,11 @@ export function headline(market: DeskMarket): Headline | null {
 
 /** A gap wider than this is far more often late news than a mispriced contract. */
 export const WIDE_GAP = 0.2;
+/**
+ * A player market with only our own number. Kalshi mostly lists players whose role is growing, and our number alone ran low
+ * on them in October (docs/EVAL.md, "Why nearly every pick was an under"). No grade and no bet until an outside source has one.
+ */
+export const alone = (m: Pick<DeskMarket, "playerId" | "mix">) => m.playerId !== null && !m.mix;
 /** Markets where our forecast is probably missing something. They are listed apart from the graded ones. */
 export const checkNews = (h: Headline) => !!h.market.unclear || !!h.market.mix?.apart || h.rung.best.edge > WIDE_GAP;
 

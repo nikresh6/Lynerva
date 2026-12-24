@@ -21,7 +21,7 @@ import { FAMILY_STATS, weekIndex, type Counting } from "@/lib/independent/types"
 import { buildIndex, teamSignals, tdCheck, tdRates, type RoleSignal } from "./breakout";
 import { buildContexts, knownOut, type Ctx, type IntelRaw } from "./context";
 import { intelPath } from "./derive";
-import { LEVELS, adjust, distributionsV2, partMeans, resolveRole, type Level, type QbRole, type V2Params } from "./model";
+import { LEVELS, adjust, distributionsV2, partMeans, resolveRole, type Level, type Pace, type QbRole, type V2Params } from "./model";
 import { applyV3, inputFor, rooms, teamStrength, type V3Params } from "./v3";
 import { supported } from "./why";
 import type { BuildStep, DefenderIntel, Dist, Finding, IntelWeek, PlayerIntel, TeamIntel, WatchEntry, WeekPoint, WithWithout } from "./types";
@@ -30,7 +30,7 @@ import { isTeammate, rosterTeams, teammateParticipation } from "./teammate-evide
 
 /** One published distribution, kept whole so the weekly job can freeze it before kickoff. */
 export type FreezeSource = { gameId: string; playerId: string; name: string; team: string; opponent: string; position: string; kickoff: number; stat: Counting; model: string; pmf: Pmf };
-export type Frozen = { model: string; protocol: string; spec: Spec; baselines: BaselineParams; positionLeague: PositionLeague; v2: V2Params; published: Record<Counting, string>; /** Present from v3 on: levels C7 and C8. */ v3?: V3Params; /** From v3.1: what a starting quarterback throws and how he runs, from starts alone. */ v31?: { lead: LeadShares } };
+export type Frozen = { model: string; protocol: string; spec: Spec; baselines: BaselineParams; positionLeague: PositionLeague; v2: V2Params; published: Record<Counting, string>; /** Present from v3 on: levels C7 and C8. */ v3?: V3Params; /** From v3.1: what a starting quarterback throws and how he runs, from starts alone. */ v31?: { lead: LeadShares }; /** From v3.2: a starting quarterback scores more per throw when he throws less. */ v32?: { pace: Pace } };
 export type Research = {
   breakout: { history2020to2025: Record<string, { n: number; kept: number; keptCi: number[]; residual: number; residualCi: number[] }>; touchdownRegression: { aboveByTwoOrMore: { n: number; laterTdsAboveExpectedPerGame: number }; belowByTwoOrMore: { n: number; laterTdsAboveExpectedPerGame: number } } };
   holdout: Record<string, unknown>;
@@ -206,6 +206,7 @@ export async function buildIntelWeek(o: { dir: string; h: History; raw: IntelRaw
         const input = inputFor(own ?? s, pos, ctx, everyone, strengths), before = byLevel.get("C6");
         for (const lv of ["C7", "C8"] as const) if (before && byLevel.has(lv)) byLevel.set(lv, applyV3(before, input, frozen.v3, lv, role ?? "starter"));
       }
+      if (frozen.v32 && pos === "QB" && role === "starter") for (const [lv, a] of byLevel) if (lv !== "C0") a.pace = frozen.v32.pace;
       const dists = new Map<Level, Partial<Record<Counting, Pmf>>>();
       const need = (lv: Level) => dists.get(lv) ?? dists.set(lv, distributionsV2(byLevel.get(lv)!)).get(lv)!;
       const forecast: Dist[] = [];

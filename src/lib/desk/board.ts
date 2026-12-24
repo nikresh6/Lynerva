@@ -2,7 +2,7 @@
 import type { PlayerForecast, WeekForecasts } from "@/lib/independent/publish";
 import type { Pmf } from "@/lib/independent/pmf";
 import { nameKey } from "./contracts";
-import { gradeSide } from "./grade";
+import { alone, gradeSide } from "./grade";
 import type { Contract, DeskBoard, DeskMarket, PlayerStat, Rung } from "./types";
 import { farApart, MAX_OUTSIDE_AGE_MS, MIX_STAT, MIX_VERSION, mixMean, moveTo, OURS, rangeOf, type MixPart, type MixSummary, type MixWeek } from "./mix";
 import { roomKey, unclearRegulars } from "./unclear";
@@ -97,7 +97,7 @@ export function buildBoard(o: {
     const best = bestSide(chance, q);
     const rung: Rung = { ticker: c.ticker, line: c.line, volume: c.volume, ...q, chance: round(chance),
       best: best && { ...best, price: round(best.price), chance: round(best.chance), edge: round(best.edge), roi: round(best.roi),
-        grade: base.unclear || base.mix?.apart ? null : gradeSide({ chance: best.chance, price: best.price, activeChance: base.activeChance, quote: q }) } };
+        grade: base.unclear || base.mix?.apart || alone(base) ? null : gradeSide({ chance: best.chance, price: best.price, activeChance: base.activeChance, quote: q }) } };
     const m = markets.get(base.id) ?? { ...base, rungs: [] };
     m.rungs.push(rung);
     markets.set(base.id, m);

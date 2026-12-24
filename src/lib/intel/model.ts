@@ -14,7 +14,7 @@
  */
 import { logBetaBinomial, logGammaSum, logNegBin, coordinateFit, type RateName, type VolumeStat } from "@/lib/independent/components";
 import type { Parts } from "@/lib/independent/forecast";
-import { betaBinomial, compound, gammaSum, mixture, negBin, type Pmf } from "@/lib/independent/pmf";
+import { betaBinomial, compound, gammaSum, mean as pmfMean, mixture, negBin, type Pmf } from "@/lib/independent/pmf";
 import type { Counting } from "@/lib/independent/types";
 import { U, relative, type Ctx } from "./context";
 
@@ -47,7 +47,9 @@ export const NO_EFFECT: V2Params = {
 /** One step of the explanation: which piece moved, by how much (a multiplier), and why. */
 export type Factor = { key: "exit" | "script" | "neutralTargets" | "neutralCarries" | "recTd" | "rushTd" | "adot" | "availTargets" | "availCarries" | "roomTargets" | "roomCarries"; multiplier: number; evidence: Record<string, number> };
 
-export type Adjusted = { parts: Parts; exit: { pi: number; mean: number; conc: number } | null; factors: Factor[] };
+/** How much a starting quarterback's rates fall as he throws more than expected (amendment v3.2). */
+export type Pace = { /** touchdowns per throw */ td: number; /** yards per completion */ yards: number };
+export type Adjusted = { parts: Parts; exit: { pi: number; mean: number; conc: number } | null; factors: Factor[]; pace?: Pace };
 
 const SHRINK = { neutral: 25, ez: 40, i5: 40, adot: 25 };
 
@@ -187,11 +189,25 @@ export function fitCountLogit(X: readonly number[][], k: readonly number[], n: r
 }
 const bb = (n: number, m: { mean: number; conc: number }) => betaBinomial(n, m.conc * m.mean, m.conc * (1 - m.mean));
 
-function yardsGiven(count: Pmf, y: { mean: number; shape: number; shift: number }) {
-  const cache = new Map<number, Pmf>();
+const LEFT_EARLY = 0.45, FLAT_BELOW = 0.75, FLAT_ABOVE = 1.6;
+/**
+ * A rate's multiplier at each count. Teams that lead throw less and score more per throw, so the rate rises on a day
+ * below the expected count and falls above it. Under 45% of the expected count he most likely left, and nothing rises.
+ * Scaled so the forecast average does not move: only the spread does.
+ */
+export function paceFactor(count: Pmf, slope: number): (k: number) => number {
+  const expected = pmfMean(count);
+  if (!slope || !(expected > 0)) return () => 1;
+  const raw = (k: number) => (k / expected < LEFT_EARLY ? 1 : clamp(k / expected, FLAT_BELOW, FLAT_ABOVE) ** -slope);
+  const weighted = count.p.reduce((a, q, i) => a + q * (count.offset + i) * raw(count.offset + i), 0);
+  return (k) => (raw(k) * expected) / weighted;
+}
+
+function yardsGiven(count: Pmf, y: { mean: number; shape: number; shift: number }, slope = 0) {
+  const cache = new Map<number, Pmf>(), pace = paceFactor(count, slope);
   return compound(count, (k) => {
     let d = cache.get(k);
-    if (!d) { d = gammaSum(k, y.shape, (y.mean + y.shift) / y.shape, y.shift); cache.set(k, d); }
+    if (!d) { d = gammaSum(k, y.shape, (y.mean * pace(k) + y.shift) / y.shape, y.shift); cache.set(k, d); }
     return d;
   });
 }
@@ -215,9 +231,10 @@ export function distributionsV2(a: Adjusted): Partial<Record<Counting, Pmf>> {
     const shareGiven = (v: number) => (e ? mixture([1 - e.pi, e.pi], [bb(v, s), bb(v, { mean: s.mean * e.mean, conc: e.conc })]) : bb(v, s));
     const attempts = compound(negBin(pp.volume.attempts.mean, pp.volume.attempts.size), shareGiven);
     const completions = compound(attempts, (k) => bb(k, pp.rates.cmp!));
+    const td = pp.rates.passTd!, pace = paceFactor(attempts, a.pace?.td ?? 0);
     Object.assign(out, {
-      attempts, completions, passingYards: yardsGiven(completions, pp.yards.passYds!),
-      passingTds: compound(attempts, (k) => bb(k, pp.rates.passTd!)), interceptions: compound(attempts, (k) => bb(k, pp.rates.int!)),
+      attempts, completions, passingYards: yardsGiven(completions, pp.yards.passYds!, a.pace?.yards),
+      passingTds: compound(attempts, (k) => bb(k, { ...td, mean: td.mean * pace(k) })), interceptions: compound(attempts, (k) => bb(k, pp.rates.int!)),
     });
   }
   return out;

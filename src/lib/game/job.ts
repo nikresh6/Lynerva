@@ -143,7 +143,7 @@ export async function buildLedger(sql: Sql, season: number): Promise<Ledger> {
       array_agg(DISTINCT (f.context->>'week')::int) AS weeks
     FROM prospective_forecasts f LEFT JOIN prospective_outcomes o ON o.market_key = f.market_key
     WHERE f.category = 'prospective' AND f.context->>'season' = ${String(season)}
-      AND f.model_version IN ('independent-v1', 'independent-v2.2', 'independent-v2.3', 'independent-v2.4', 'independent-v3', 'independent-v3.1', 'team-score-v2', ${GAME_MODEL_VERSION})
+      AND f.model_version IN ('independent-v1', 'independent-v2.2', 'independent-v2.3', 'independent-v2.4', 'independent-v3', 'independent-v3.1', 'independent-v3.2', 'team-score-v2', ${GAME_MODEL_VERSION})
     GROUP BY 1 ORDER BY 1`;
   const games = await sql<{ issued:Date; game_id: string; week: number; home: string; away: string; p: number; margin: number; total: number | null; hm: number; tot: number | null }[]>`
     WITH m AS (SELECT DISTINCT ON (market_key) * FROM prospective_forecasts WHERE model_version = ${GAME_MODEL_VERSION} AND category = 'prospective' AND statistic = 'home_margin' ORDER BY market_key, generated_at),

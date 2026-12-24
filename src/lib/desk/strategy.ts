@@ -1,5 +1,6 @@
 /** Auto Tracker rules: which contracts a strategy bets on. Pure, so the same inputs always give the same bets. */
 import { z } from "zod";
+import { alone } from "./grade";
 import { DESK_STATS, type DeskBoard, type DeskMarket, type DeskStat, type Rung, type Side } from "./types";
 
 const share = z.number().min(0).max(1);
@@ -44,7 +45,7 @@ export const exposureKey = (m: Pick<DeskMarket, "gameId" | "playerId" | "stat" |
 
 export function qualifies(m: DeskMarket, r: Rung, rules: Rules, now: Date): Candidate | null {
   const b = r.best;
-  if (!b || m.unclear || m.mix?.apart || !rules.stats.includes(m.stat) || (rules.side !== "both" && rules.side !== b.side)) return null;
+  if (!b || m.unclear || m.mix?.apart || alone(m) || !rules.stats.includes(m.stat) || (rules.side !== "both" && rules.side !== b.side)) return null;
   const minutes = (Date.parse(m.kickoff) - now.getTime()) / 60_000;
   if (minutes <= 0 || minutes > rules.minutesBefore) return null;
   if (b.edge < rules.minEdge || b.edge > rules.maxEdge || b.price < rules.minPrice || b.price > rules.maxPrice) return null;

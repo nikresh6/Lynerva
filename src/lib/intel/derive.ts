@@ -26,6 +26,10 @@ export const NEUTRAL = "(wp BETWEEN 0.2 AND 0.8 AND half_seconds_remaining > 120
 /** Garbage time: second half with the result nearly settled. */
 export const GARBAGE = "(qtr >= 3 AND (wp < 0.1 OR wp > 0.9))";
 
+/** The first quarterback to drop back for his team, from rows `qb` (one per passer and game) and `p` (players). */
+export const STARTED = `(coalesce(p.position = 'QB', false) AND row_number() OVER (PARTITION BY qb.game_id, qb.team
+          ORDER BY coalesce(p.position = 'QB', false) DESC, qb.first_play_left DESC, qb.dropbacks DESC, qb.gsis_id) = 1)`;
+
 export async function buildIntel(dir: string) {
   const files = path.join(dir, "files");
   const out = path.join(dir, "derived", "intel");
@@ -147,11 +151,12 @@ export async function buildIntel(dir: string) {
           arg_min(wp, game_seconds_remaining) wp_at_last_play
         FROM plays WHERE passer_player_id IS NOT NULL GROUP BY ALL
       ), team_last AS (
-        SELECT game_id, team, min(game_seconds_remaining) team_last_play_left, max(game_seconds_remaining) team_first_play_left FROM plays GROUP BY ALL
+        SELECT game_id, team, min(game_seconds_remaining) team_last_play_left FROM plays GROUP BY ALL
       )
       SELECT qb.*, p.display_name name, p.position, t.team_dropbacks,
         qb.dropbacks / nullif(t.team_dropbacks, 0)::DOUBLE dropback_share,
-        (qb.first_play_left >= tl.team_first_play_left - 60) AS started,
+        -- The first quarterback to drop back. A clock rule missed one start in five: teams that open with a few runs.
+        ${STARTED} AS started,
         (qb.last_play_left > 600 AND qb.last_play_left > tl.team_last_play_left + 120) AS left_early,
         CASE WHEN qb.last_play_left > 600 AND qb.last_play_left > tl.team_last_play_left + 120
           THEN CASE WHEN abs(qb.margin_at_last_play) >= 17 OR qb.wp_at_last_play < 0.08 OR qb.wp_at_last_play > 0.92 THEN 'blowout' ELSE 'live' END END AS exit_kind

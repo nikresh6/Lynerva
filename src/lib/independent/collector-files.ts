@@ -37,7 +37,7 @@ type StoredGrade=Omit<PlayerGrade,"actual">&{actual:number|string;issued:number;
 /** Graded player forecasts of the report's week, or of the last week with any. */
 export async function gradesOnThisMac(pulse:Pick<Pulse,"at"|"week">):Promise<PlayerGrade[]>{
  const dir=homedir()+"/Library/Application Support/Huddlemark/2026/.huddlemark-local/players/";
- const versions=["independent-v3.1","independent-v3","independent-v2.4","independent-v2.3","independent-v2.2","independent-v1"];
+ const versions=["independent-v3.2","independent-v3.1","independent-v3","independent-v2.4","independent-v2.3","independent-v2.2","independent-v1"];
  const files=(await readdir(dir).catch(()=>[])).filter(f=>/^2026_\d{2}_.*\.grades\.gz$/.test(f)&&+f.slice(5,7)<=pulse.week);
  for(const week of [...new Set(files.map(f=>+f.slice(5,7)))].sort((a,b)=>b-a)){
   const rows=await weekGrades(dir,files.filter(f=>+f.slice(5,7)===week),versions,Date.parse(pulse.at));

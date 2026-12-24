@@ -29,16 +29,16 @@ import { buildRadar, loadRadarRows, loadRadarSchedule, RADAR_RULE, RADAR_VERSION
 
 export const INTEL_SOURCES = ["nflverse-player-stats", "nflverse-team-stats", "nflverse-schedules", "nflverse-weekly-rosters", "nflverse-injuries", "nflverse-players", "nflverse-pbp"];
 /** Rows frozen by this job carry this model version; the frozen file's own name stays in the row's parameters. */
-/** The published context model. v3.1 gives a starting quarterback a starter's passes and reads his running from his starts. v3 adds shares set against the whole room (C7) and team strength (C8), on top of the frozen v2.4 pieces. */
-export const INTEL_MODEL_VERSION = "independent-v3.1";
+/** The published context model. v3.2 lets a starting quarterback score more per throw on days he throws less. v3.1 gives a starting quarterback a starter's passes and reads his running from his starts. v3 adds shares set against the whole room (C7) and team strength (C8), on top of the frozen v2.4 pieces. */
+export const INTEL_MODEL_VERSION = "independent-v3.2";
 /** Earlier models, unchanged: each is frozen once a week, on the first issue, so they can be compared on the same games. */
-export const REFERENCE_MODEL_VERSIONS = ["independent-v3", "independent-v2.4", "independent-v2.3"] as const;
+export const REFERENCE_MODEL_VERSIONS = ["independent-v3.1", "independent-v3", "independent-v2.4"] as const;
 const paramsFile = (name: string) => join(process.cwd(), "src", "lib", "intel", name);
 const PARAMS: Record<string, { label: string; files: string[] }> = {
+  "independent-v3.2": { label: "v3.2", files: ["params-v2.4.json", "params-v3.json", "params-v3.1.json", "params-v3.2.json"] },
   "independent-v3.1": { label: "v3.1", files: ["params-v2.4.json", "params-v3.json", "params-v3.1.json"] },
   "independent-v3": { label: "v3", files: ["params-v2.4.json", "params-v3.json"] },
   "independent-v2.4": { label: "v2.4", files: ["params-v2.4.json"] },
-  "independent-v2.3": { label: "v2.3", files: ["params-v2.json"] },
 };
 const RESEARCH = join(process.cwd(), "docs", "eval", "intel");
 /** Bump when the builder changes shape, so artifacts are rebuilt rather than served stale. */
@@ -173,7 +173,7 @@ export async function runIntelWeek(options: { sql: Sql; store: ArtifactStore; se
     const prefix = `${season}_${String(week).padStart(2, "0")}_%`;
     const [{ n }] = await sql<{ n: number }[]>`SELECT count(*)::int n FROM prospective_forecasts WHERE model_version = ${reference.frozen.model} AND game_id LIKE ${prefix}`;
     if (n === 0) {
-      const ref = await buildIntelWeek({ dir, h, raw, weeks, frozen: reference.frozen, research: loaded.research, season, week, now });
+      const ref = await buildIntelWeek({ dir, h, raw, weeks, frozen: reference.frozen, research: loaded.research, season, week, now, ...(reference.frozen.v31 ? { starters } : {}) });
       const refRows = freezeIntel(ref.freeze, { season, week, dataThroughWeek: ref.week.dataThroughWeek, parameterVersion: reference.parameterVersion, protocol: reference.frozen.protocol, manifest: manifestDigest, reported, injuryReport: ref.week.injuryReport.teams.length > 0, now, model: reference.frozen.model })
         .filter((r) => r.category === "prospective");
       referenceWritten += await insertFrozen(sql, refRows);
@@ -244,7 +244,7 @@ export async function radarRecord(sql: Sql) {
 export async function settleIntel(sql: Sql, players: readonly { gameId: string; id: string; final: boolean; active: boolean; stats?: Partial<Record<string, number>> | null }[], now: Date) {
   const pending = await sql<{ market_key: string; game_id: string; player_id: string; statistic: string }[]>`
     SELECT DISTINCT market_key, game_id, player_id, statistic FROM prospective_forecasts f
-    WHERE model_version = ANY(${['independent-v2.2', ...REFERENCE_MODEL_VERSIONS, INTEL_MODEL_VERSION]}) AND cutoff_at < ${now}
+    WHERE model_version = ANY(${['independent-v2.2', 'independent-v2.3', ...REFERENCE_MODEL_VERSIONS, INTEL_MODEL_VERSION]}) AND cutoff_at < ${now}
       AND NOT EXISTS (SELECT 1 FROM prospective_outcomes o WHERE o.market_key = f.market_key AND o.status IN ('final', 'inactive', 'cancelled'))`;
   const byKey = new Map(players.map((p) => [`${p.gameId}|${p.id}`, p]));
   const results: OutcomeRow[] = [];

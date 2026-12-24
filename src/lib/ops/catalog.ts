@@ -161,7 +161,7 @@ export const CATALOG: CatalogJob[] = [
     }),
     keyFor: hourKey,
     maxAgeMs: 8 * 24 * 3_600_000,
-    description: "Re-issue the published week's context model (independent-v3.1) after the final injury report, freezing new rows before kickoff. Earlier rows are kept; the v1, reference and Elo game models are not re-issued. Projected scores (team-score-v2) are re-issued with it, and the play simulator is refitted to them.",
+    description: "Re-issue the published week's context model (independent-v3.2) after the final injury report, freezing new rows before kickoff. Earlier rows are kept; the v1, reference and Elo game models are not re-issued. Projected scores (team-score-v2) are re-issued with it, and the play simulator is refitted to them.",
   },
   {
     ...defineJob({
